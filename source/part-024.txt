@@ -1353,7 +1353,7 @@
           try { localStorage.setItem("darkDriftLowDevice", enabled ? "1" : "0"); } catch {}
         };
         lowDeviceButton.onclick = () => setLowDevice(lowDeviceButton.getAttribute("aria-pressed") !== "true");
-        try { if (localStorage.getItem("darkDriftLowDevice") === "1") setLowDevice(true); } catch {}
+        try { if (localStorage.getItem("darkDriftLowDevice") === "1") queueMicrotask(() => setLowDevice(true)); } catch {}
         if (phoneLayout) {
           const wipe = get("wipe");
           wipe.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7Q12 2 22 7l-3.5 10Q12 15 5.5 17ZM12 20l5-11"/></svg>';
