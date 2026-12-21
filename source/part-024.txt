@@ -796,6 +796,28 @@
         const elapsed = driveClamp((now - clockLast) * 1e-3, 0, 0.083);
         clockLast = now;
         const input = inputState();
+        const freeCam = window.__darkDriftFreeCamera;
+        if (freeCam?.active) {
+          freeCam.euler.set(freeCam.pitch, freeCam.yaw, 0, "YXZ");
+          freeCam.quaternion.setFromEuler(freeCam.euler);
+          freeCam.forward.set(0, 0, -1).applyQuaternion(freeCam.quaternion);
+          freeCam.right.set(1, 0, 0).applyQuaternion(freeCam.quaternion);
+          const speed = (freeCam.keys.has("ShiftLeft") || freeCam.keys.has("ShiftRight") ? 42 : 14) * elapsed;
+          if (freeCam.keys.has("KeyW")) freeCam.position.addScaledVector(freeCam.forward, speed);
+          if (freeCam.keys.has("KeyS")) freeCam.position.addScaledVector(freeCam.forward, -speed);
+          if (freeCam.keys.has("KeyD")) freeCam.position.addScaledVector(freeCam.right, speed);
+          if (freeCam.keys.has("KeyA")) freeCam.position.addScaledVector(freeCam.right, -speed);
+          if (freeCam.keys.has("KeyE")) freeCam.position.y += speed;
+          if (freeCam.keys.has("KeyQ")) freeCam.position.y -= speed;
+        }
+        if (window.__darkDriftTestMode?.active) {
+          carry = 0;
+          audioDrive.sync();
+          draw(1, now);
+          dirty = false;
+          requestAnimationFrame(animate);
+          return;
+        }
         if (!drag && abs(userYaw) + abs(lookUp) > 1e-4 && mode !== "pause" && !tuning(mode) && mode !== "crash") {
           userYaw *= exp(-5.2 * elapsed);
           lookUp *= exp(-5.2 * elapsed);
@@ -1224,7 +1246,9 @@
    <div class="limitRow"><span id="aaLabel">\u0421\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435 \u0441\u0430\u043B\u043E\u043D\u0430</span><div role="group" id="cabinAA" aria-labelledby="aaLabel">
     <button value="0">\u0412\u044B\u043A\u043B.</button><button value="2">2\xD7</button><button value="4">4\xD7</button>
    </div></div>
-   <div class="limitRow lowDeviceRow"><span><strong>Режим слабых устройств</strong><small>Ниже разрешение, 30 FPS, без сглаживания и теней</small></span><button id="lowDevice" type="button" aria-pressed="false">Выкл.</button></div>
+   <div class="limitRow lowDeviceRow"><span><strong>Режим слабых устройств</strong><small>Отключает тени, тяжёлый свет и часть эффектов; настройки изображения не меняет</small></span><button id="lowDevice" type="button" aria-pressed="false">Выкл.</button></div>
+   <div class="limitRow lowDeviceRow"><span><strong>Тестовая сцена</strong><small>Серые текстуры и остановка игрового времени</small></span><button id="testMode" type="button" aria-pressed="false">Выкл.</button></div>
+   <div class="limitRow lowDeviceRow"><span><strong>Свободная камера</strong><small>Полёт по карте: WASD, Q/E, мышь или сенсор</small></span><button id="freeCamera" type="button" aria-pressed="false">Выкл.</button></div>
   </div>
   <nav id="preferences" aria-label="\u041D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0437\u0430\u0435\u0437\u0434\u0430"><button id="openControls" aria-controls="keySheet">\u0423\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435</button></nav>
   <div id="viewOptions"><button id="enterScreen">\u041D\u0430 \u0432\u0435\u0441\u044C \u044D\u043A\u0440\u0430\u043D</button></div>
@@ -1324,29 +1348,27 @@
         const setLowDevice = (enabled) => {
           if (enabled && !lowDeviceRestore) {
             lowDeviceRestore = {
-              percent: desktopPercent,
-              limit: frameLimit,
-              aa: +(get("cabinAA").querySelector('button[aria-pressed="true"]')?.value || 0),
-              shadows: renderer.shadowMap.enabled
+              shadows: renderer.shadowMap.enabled,
+              autoUpdate: renderer.shadowMap.autoUpdate,
+              fogSamples: lightUniforms.fogSamples.value,
+              unshadowedMist: lightUniforms.unshadowedMist.value
             };
           }
           if (enabled) {
             document.body.classList.add("low-device");
-            desktopPercent = Math.min(desktopPercent, 55);
-            desktopSize(true);
-            selectLimit(30);
-            applyCabinAA(0, false);
             renderer.shadowMap.enabled = false;
+            renderer.shadowMap.autoUpdate = false;
+            lightUniforms.fogSamples.value = 1;
+            lightUniforms.unshadowedMist.value = true;
           } else {
             document.body.classList.remove("low-device");
             if (lowDeviceRestore) {
-              desktopPercent = lowDeviceRestore.percent;
-              selectLimit(lowDeviceRestore.limit);
-              applyCabinAA(lowDeviceRestore.aa, false);
               renderer.shadowMap.enabled = lowDeviceRestore.shadows;
+              renderer.shadowMap.autoUpdate = lowDeviceRestore.autoUpdate;
+              lightUniforms.fogSamples.value = lowDeviceRestore.fogSamples;
+              lightUniforms.unshadowedMist.value = lowDeviceRestore.unshadowedMist;
               lowDeviceRestore = null;
             }
-            desktopSize(true);
           }
           lowDeviceButton.setAttribute("aria-pressed", String(enabled));
           lowDeviceButton.textContent = enabled ? "Вкл." : "Выкл.";
@@ -1354,6 +1376,79 @@
         };
         lowDeviceButton.onclick = () => setLowDevice(lowDeviceButton.getAttribute("aria-pressed") !== "true");
         try { if (localStorage.getItem("darkDriftLowDevice") === "1") queueMicrotask(() => setLowDevice(true)); } catch {}
+
+        const testModeButton = get("testMode");
+        const freeCameraButton = get("freeCamera");
+        const testMode = window.__darkDriftTestMode || (window.__darkDriftTestMode = { active: false });
+        const freeCamera = window.__darkDriftFreeCamera || (window.__darkDriftFreeCamera = {
+          active: false, position: new T.Vector3(), quaternion: new T.Quaternion(),
+          euler: new T.Euler(0, 0, 0, "YXZ"), forward: new T.Vector3(),
+          right: new T.Vector3(), keys: new Set(), yaw: 0, pitch: 0, drag: null
+        });
+        const setTestMode = (enabled) => {
+          testMode.active = enabled;
+          renderer.domElement.classList.toggle("diagnostic-gray", enabled);
+          testModeButton.setAttribute("aria-pressed", String(enabled));
+          testModeButton.textContent = enabled ? "Вкл." : "Выкл.";
+        };
+        testModeButton.onclick = () => setTestMode(!testMode.active);
+        const freeCamPad = document.createElement("div");
+        freeCamPad.id = "freeCamPad";
+        freeCamPad.innerHTML = '<button data-move="KeyW">▲</button><button data-move="KeyA">◀</button><button data-move="KeyS">▼</button><button data-move="KeyD">▶</button><button data-move="KeyQ">−</button><button data-move="KeyE">+</button>';
+        const setFreeCamera = (enabled) => {
+          if (enabled && !freeCamera.active) {
+            freeCamera.position.copy(wc.position);
+            freeCamera.quaternion.copy(wc.quaternion);
+            freeCamera.euler.setFromQuaternion(freeCamera.quaternion, "YXZ");
+            freeCamera.yaw = freeCamera.euler.y;
+            freeCamera.pitch = freeCamera.euler.x;
+            freeCamera.keys.clear();
+            freeCamera.active = true;
+            setTestMode(true);
+            document.body.classList.add("free-camera-active");
+            document.body.append(freeCamPad);
+          } else if (!enabled && freeCamera.active) {
+            freeCamera.active = false;
+            freeCamera.keys.clear();
+            freeCamera.drag = null;
+            document.body.classList.remove("free-camera-active");
+            freeCamPad.remove();
+          }
+          freeCameraButton.setAttribute("aria-pressed", String(freeCamera.active));
+          freeCameraButton.textContent = freeCamera.active ? "Вкл." : "Выкл.";
+        };
+        freeCameraButton.onclick = () => setFreeCamera(!freeCamera.active);
+        for (const button of freeCamPad.querySelectorAll("[data-move]")) {
+          const code = button.dataset.move;
+          button.addEventListener("pointerdown", (event) => { event.preventDefault(); freeCamera.keys.add(code); button.setPointerCapture?.(event.pointerId); });
+          for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) button.addEventListener(name, () => freeCamera.keys.delete(code));
+        }
+        window.addEventListener("keydown", (event) => {
+          if (!freeCamera.active) return;
+          if (["KeyW","KeyA","KeyS","KeyD","KeyQ","KeyE","ShiftLeft","ShiftRight"].includes(event.code)) {
+            freeCamera.keys.add(event.code);
+            event.preventDefault();
+          }
+        }, { passive: false });
+        window.addEventListener("keyup", (event) => freeCamera.keys.delete(event.code));
+        renderer.domElement.addEventListener("pointerdown", (event) => {
+          if (!freeCamera.active || event.button !== 0) return;
+          freeCamera.drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+          renderer.domElement.setPointerCapture?.(event.pointerId);
+          event.preventDefault();
+        });
+        renderer.domElement.addEventListener("pointermove", (event) => {
+          if (!freeCamera.active || !freeCamera.drag || freeCamera.drag.id !== event.pointerId) return;
+          const dx = event.clientX - freeCamera.drag.x, dy = event.clientY - freeCamera.drag.y;
+          freeCamera.drag.x = event.clientX; freeCamera.drag.y = event.clientY;
+          freeCamera.yaw -= dx * 0.004;
+          freeCamera.pitch = Math.max(-1.48, Math.min(1.48, freeCamera.pitch - dy * 0.004));
+          event.preventDefault();
+        });
+        const stopFreeLook = (event) => { if (freeCamera.drag?.id === event.pointerId) freeCamera.drag = null; };
+        renderer.domElement.addEventListener("pointerup", stopFreeLook);
+        renderer.domElement.addEventListener("pointercancel", stopFreeLook);
+
         if (phoneLayout) {
           const wipe = get("wipe");
           wipe.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7Q12 2 22 7l-3.5 10Q12 15 5.5 17ZM12 20l5-11"/></svg>';
@@ -3268,6 +3363,13 @@ dialog.wide{width:min(948px,96vw)}
     .lowDeviceRow button[aria-pressed="true"]{border-color:#d99b62;color:#ffd2a5;background:#3a2a20}
     body.low-device .menu,body.low-device #pause{backdrop-filter:none!important;box-shadow:none!important}
     body.low-device *{scroll-behavior:auto!important;animation-duration:.001ms!important;transition-duration:.001ms!important}
+    #freeCamPad{position:fixed;z-index:100000;left:14px;bottom:18px;display:none;grid-template-columns:repeat(3,44px);gap:7px;padding:9px;border-radius:16px;background:#111c;border:1px solid #ffffff30;backdrop-filter:blur(8px);touch-action:none}
+    body.free-camera-active #freeCamPad{display:grid}
+    #freeCamPad button{width:44px;height:42px;border:1px solid #ffffff38;border-radius:10px;background:#29313b;color:#fff;font:700 17px system-ui;touch-action:none}
+    #freeCamPad button:nth-child(5){grid-column:2}
+    #freeCamPad button:nth-child(6){grid-column:3}
+    canvas.diagnostic-gray{filter:grayscale(1) contrast(.92)!important}
+    body.free-camera-active #stage{touch-action:none}
     #glassDamage{position:fixed;inset:0;z-index:99999;pointer-events:none;opacity:0;visibility:hidden;mix-blend-mode:screen}
     #glassDamage.visible{visibility:visible;animation:glassDamageFlash 2.35s ease-out forwards}
     #glassDamage svg{display:block;width:100%;height:100%}
