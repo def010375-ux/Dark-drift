@@ -3,15 +3,39 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#020304"><meta name="apple-mobile-web-app-title" content="DARK DRIFT">
 <title>DARK DRIFT</title>
-<style>html,body{margin:0;min-height:100%;background:#050609;color:#eee;font:16px system-ui,sans-serif}body{display:grid;place-items:center;padding:24px;box-sizing:border-box}#status{max-width:34rem;text-align:center;line-height:1.6;color:#c5c6c7}</style>
-</head><body><div id="status">Загрузка DARK DRIFT…</div>
+<style>
+html,body{margin:0;min-height:100%;background:#050609;color:#eee;font:16px system-ui,sans-serif}
+#home{min-height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;padding:20px;box-sizing:border-box}
+h1{font:italic 900 44px system-ui;margin:0}
+.b{min-width:240px;padding:15px;border:1px solid #fff4;border-radius:6px;background:#161c24;color:#fff;font:700 16px system-ui}
+.go{background:#d99b62;color:#140c06;border-color:#d99b62}
+dialog{width:min(620px,92vw);max-height:90vh;background:#0b0f15;color:#fff;border:1px solid #fff3;border-radius:14px;padding:16px}
+dialog[open]{animation:in .25s ease-out}@keyframes in{from{opacity:0;transform:translateY(24px)}}
+#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:12px 0}
+.card{padding:0 0 10px;border:2px solid #fff2;border-radius:10px;overflow:hidden;background:#141a22;color:#fff;font:700 15px system-ui}
+.card i{display:block;height:110px;margin-bottom:10px}
+.card[aria-pressed=true]{border-color:#d99b62;box-shadow:0 0 18px #d99b6277}
+</style>
+</head><body><main id="home"><h1>DARK DRIFT</h1><div id="status"></div>
+<button class="b go" id="play">ИГРАТЬ</button><button class="b" id="pick">ВЫБОР КАРТЫ</button></main>
+<dialog id="sheet"><b>Выбор карты</b><div id="cards"></div><button class="b go" id="play2">ИГРАТЬ</button> <button class="b" id="close">Назад</button></dialog>
 <script>
-(async()=>{const status=document.getElementById('status');try{
-const parts=["part-001.txt","part-002.txt","part-003.txt","part-004.txt","part-005.txt","part-006.txt","part-007.txt","part-008.txt","part-009.txt","part-010.txt","part-011.txt","part-012.txt","part-013.txt","part-014.txt","part-015.txt","part-016.txt","part-017.txt","part-018.txt","part-019.txt","part-020.txt","part-021.txt","part-022.txt","part-023.txt","part-024.txt"];
+const $=id=>document.getElementById(id),status=$('status');
+// Новая карта = ещё одна строка; module должен экспортировать start()
+const MAPS=[
+{id:'drift',name:'Ночная трасса',art:'linear-gradient(#070b18 45%,#1b1f27 46%,#050609)'},
+{id:'nyc',name:'NEW YORK CITY',module:'./maps/nyc.js',art:'repeating-linear-gradient(90deg,#0000 0 14px,#ffd27a33 14px 18px),linear-gradient(#5b7fb0,#d99b62 70%,#222)'}];
+let map=MAPS[0];try{map=MAPS.find(m=>m.id===localStorage.getItem('dd-map'))||map}catch{}
+function draw(){status.textContent='Карта: '+map.name;$('cards').replaceChildren(...MAPS.map(m=>{const b=document.createElement('button');b.className='card';b.setAttribute('aria-pressed',m===map);const i=document.createElement('i');i.style.background=m.art;b.append(i,m.name+(m===map?' ✓':''));b.onclick=()=>{map=m;try{localStorage.setItem('dd-map',m.id)}catch{}draw()};return b}))}
+async function original(){
+const parts=Array.from({length:24},(_,i)=>'part-'+String(i+1).padStart(3,'0')+'.txt');
 const responses=await Promise.all(parts.map(name=>fetch('./source/'+name+'?v=5ae23335',{cache:'no-store'})));
 const bad=responses.findIndex(r=>!r.ok);if(bad!==-1)throw new Error('Не удалось загрузить часть '+(bad+1));
 const chunks=await Promise.all(responses.map(r=>r.text()));const game=chunks.join('');
 if(!game.startsWith('<!DOCTYPE html>')||!game.trimEnd().endsWith('</html>'))throw new Error('Проверка исходника не пройдена');
-document.open();document.write(game);document.close();
-}catch(error){status.textContent='Не удалось запустить DARK DRIFT: '+error.message;}})();
+document.open();document.write(game);document.close();}
+async function play(){$('sheet').close();$('play').disabled=true;status.textContent='Загрузка '+map.name+'…';
+try{if(map.module)await(await import(map.module)).start();else await original()}
+catch(e){$('play').disabled=false;status.textContent='Не удалось запустить: '+e.message}}
+$('play').onclick=$('play2').onclick=play;$('pick').onclick=()=>$('sheet').showModal();$('close').onclick=()=>$('sheet').close();draw();
 </script></body></html>
