@@ -3488,7 +3488,13 @@ varying vec2 v;void main(){v=uv; gl_Position=vec4(position.xy,0.,1.);}`, fragmen
       setDriveFocal(st.lensKmh ?? st.speed * 3.6);
       cameraPose(st);
       u.previous.value.multiply(wc.matrixWorld).multiply(wc.projectionMatrixInverse);
-      u.localBeam.value.extractRotation(cam.matrixWorld).multiply(cam.projectionMatrixInverse);
+      const freeCam = window.__darkDriftFreeCamera;
+      if (freeCam?.active) {
+        wc.position.copy(freeCam.position);
+        wc.quaternion.copy(freeCam.quaternion);
+        wc.updateMatrixWorld(true);
+      }
+      u.localBeam.value.extractRotation(freeCam?.active ? wc.matrixWorld : cam.matrixWorld).multiply(cam.projectionMatrixInverse);
       updateScene(st);
       updRoad.wind(renderer, st.s, t);
       updSnow(st);
@@ -3497,22 +3503,24 @@ varying vec2 v;void main(){v=uv; gl_Position=vec4(position.xy,0.,1.);}`, fragmen
       updateCar(st, rear);
       u.tick.value = t;
       u.view.value = st.look + userYaw;
-      u.peek.value = +peek;
+      u.peek.value = freeCam?.active ? 1 : +peek;
       u.rallyFlash.value = st.recoverableHit ? smoothEdge(0, 0.15, st.crashAge) * (1 - smoothEdge(0.23, 0.94, st.crashAge)) * (reducedMotion.matches ? 0.4 : 1) : 0;
       u.eyelids.value = st.recoverableHit ? smoothEdge(2, 3.9, st.crashAge) : st.wakeAge < 1.32 ? 1 - smoothEdge(0.14, 1.32, st.wakeAge) : 0;
       u.spray.value.set(st.sprayL, st.sprayR);
       belowDash.quaternion.copy(wc.quaternion).multiply(rotationInv.copy(cam.quaternion).invert());
       belowDash.position.copy(wc.position).sub(offsetEye.copy(cam.position).applyQuaternion(belowDash.quaternion));
-      belowDash.visible = !peek;
+      belowDash.visible = !peek && !freeCam?.active;
       updRoad(t, st.s, wc);
       cacheFog(wc);
       renderer.setRenderTarget(landscape);
       if (detail.trees && !exporting) updForest.renderFront(renderer, wc);
       else renderer.render(world, wc);
       belowDash.visible = false;
-      drawBonnet(peek);
-      drawCockpit(t, peek);
-      handShutter.draw();
+      if (!freeCam?.active) {
+        drawBonnet(peek);
+        drawCockpit(t, peek);
+        handShutter.draw();
+      }
       updateMeter(st);
       if (!peek) flushFilm(t);
       captureLens(fx, cockpit.width, cockpit.sensorHeight || cockpit.height, crop);
