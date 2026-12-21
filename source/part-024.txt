@@ -753,6 +753,7 @@
             closeDriveHints();
           }
           document.body.classList.add("impact");
+          showGlassDamage();
         }
         if (opening && car.wakeAge >= 1.32) {
           document.body.classList.remove("impact");
@@ -1223,6 +1224,7 @@
    <div class="limitRow"><span id="aaLabel">\u0421\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435 \u0441\u0430\u043B\u043E\u043D\u0430</span><div role="group" id="cabinAA" aria-labelledby="aaLabel">
     <button value="0">\u0412\u044B\u043A\u043B.</button><button value="2">2\xD7</button><button value="4">4\xD7</button>
    </div></div>
+   <div class="limitRow lowDeviceRow"><span><strong>Режим слабых устройств</strong><small>Ниже разрешение, 30 FPS, без сглаживания и теней</small></span><button id="lowDevice" type="button" aria-pressed="false">Выкл.</button></div>
   </div>
   <nav id="preferences" aria-label="\u041D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0437\u0430\u0435\u0437\u0434\u0430"><button id="openControls" aria-controls="keySheet">\u0423\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435</button></nav>
   <div id="viewOptions"><button id="enterScreen">\u041D\u0430 \u0432\u0435\u0441\u044C \u044D\u043A\u0440\u0430\u043D</button></div>
@@ -1317,6 +1319,41 @@
           writePref("percent", desktopPercent);
           desktopSize(true);
         };
+        let lowDeviceRestore = null;
+        const lowDeviceButton = get("lowDevice");
+        const setLowDevice = (enabled) => {
+          if (enabled && !lowDeviceRestore) {
+            lowDeviceRestore = {
+              percent: desktopPercent,
+              limit: frameLimit,
+              aa: +(get("cabinAA").querySelector('button[aria-pressed="true"]')?.value || 0),
+              shadows: renderer.shadowMap.enabled
+            };
+          }
+          if (enabled) {
+            document.body.classList.add("low-device");
+            desktopPercent = Math.min(desktopPercent, 55);
+            desktopSize(true);
+            selectLimit(30);
+            applyCabinAA(0, false);
+            renderer.shadowMap.enabled = false;
+          } else {
+            document.body.classList.remove("low-device");
+            if (lowDeviceRestore) {
+              desktopPercent = lowDeviceRestore.percent;
+              selectLimit(lowDeviceRestore.limit);
+              applyCabinAA(lowDeviceRestore.aa, false);
+              renderer.shadowMap.enabled = lowDeviceRestore.shadows;
+              lowDeviceRestore = null;
+            }
+            desktopSize(true);
+          }
+          lowDeviceButton.setAttribute("aria-pressed", String(enabled));
+          lowDeviceButton.textContent = enabled ? "Вкл." : "Выкл.";
+          try { localStorage.setItem("darkDriftLowDevice", enabled ? "1" : "0"); } catch {}
+        };
+        lowDeviceButton.onclick = () => setLowDevice(lowDeviceButton.getAttribute("aria-pressed") !== "true");
+        try { if (localStorage.getItem("darkDriftLowDevice") === "1") setLowDevice(true); } catch {}
         if (phoneLayout) {
           const wipe = get("wipe");
           wipe.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7Q12 2 22 7l-3.5 10Q12 15 5.5 17ZM12 20l5-11"/></svg>';
@@ -3221,6 +3258,53 @@ dialog.wide{width:min(948px,96vw)}
       }
     };
   })();
+  const glassDamageStyle = document.createElement("style");
+  glassDamageStyle.textContent = `
+    .lowDeviceRow{align-items:center!important;gap:12px}
+    .lowDeviceRow>span{display:grid;gap:3px}
+    .lowDeviceRow strong{font-size:13px;font-weight:650}
+    .lowDeviceRow small{font-size:11px;line-height:1.35;color:#aeb5bf}
+    .lowDeviceRow button{min-width:64px;min-height:34px;border:1px solid #ffffff35;border-radius:9px;background:#202832;color:#f4f6fa;font:600 12px system-ui}
+    .lowDeviceRow button[aria-pressed="true"]{border-color:#d99b62;color:#ffd2a5;background:#3a2a20}
+    body.low-device .menu,body.low-device #pause{backdrop-filter:none!important;box-shadow:none!important}
+    body.low-device *{scroll-behavior:auto!important;animation-duration:.001ms!important;transition-duration:.001ms!important}
+    #glassDamage{position:fixed;inset:0;z-index:99999;pointer-events:none;opacity:0;visibility:hidden;mix-blend-mode:screen}
+    #glassDamage.visible{visibility:visible;animation:glassDamageFlash 2.35s ease-out forwards}
+    #glassDamage svg{display:block;width:100%;height:100%}
+    #glassDamage path{fill:none;stroke:#e5f0f8;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;opacity:.82}
+    #glassDamage .fine{stroke:#b8c9d8;stroke-width:.7;opacity:.68}
+    #glassDamage .bright{stroke:#fff;stroke-width:2;opacity:.48}
+    @keyframes glassDamageFlash{0%{opacity:0}7%{opacity:1}18%{opacity:.92}100%{opacity:.72}}
+    @media(prefers-reduced-motion:reduce){#glassDamage.visible{animation:none;opacity:.75}}
+  `;
+  document.head.append(glassDamageStyle);
+  let glassDamageTimer = 0;
+  function showGlassDamage(){
+    let layer = document.getElementById("glassDamage");
+    if (!layer) {
+      layer = document.createElement("div");
+      layer.id = "glassDamage";
+      layer.innerHTML = `<svg viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
+        <g>
+          <path d="M520 292 L493 255 466 232 446 192 411 164 392 126 M493 255 L499 218 482 184 486 143 M466 232 L428 239 393 222 357 224 324 205 M446 192 L452 157 437 121 443 86 M411 164 L376 158 349 132 316 124 M499 218 L531 190 548 157 579 137 597 104 M531 190 L566 205 600 198 633 214 668 206 M548 157 L542 120 558 87 552 54 M579 137 L615 130 644 105 678 96 M520 292 L554 269 585 274 620 253 658 258 M554 269 L567 303 594 326 603 361 M585 274 L616 288 650 282 681 298 716 288 M493 255 L472 286 443 302 427 336 396 354 M472 286 L477 321 457 353 461 389 M443 302 L408 293 377 309 345 302 M520 292 L510 328 522 365 506 401 515 439" />
+          <path class="fine" d="M392 126 L366 102 340 96 M357 224 L338 247 306 255 M324 205 L299 183 269 178 M437 121 L419 95 398 77 M349 132 L328 108 302 100 M597 104 L620 78 648 69 M633 214 L661 233 692 231 M552 54 L570 29 593 18 M678 96 L704 73 735 70 M658 258 L684 242 713 248 M603 361 L627 383 655 389 M681 298 L710 313 738 307 M396 354 L373 379 345 385 M461 389 L444 416 417 429 M345 302 L317 319 289 314 M515 439 L532 464 528 491"/>
+          <path class="bright" d="M520 292 L493 255 466 232 M520 292 L554 269 585 274 M520 292 L510 328 522 365"/>
+        </g>
+        <g>
+          <path d="M92 302 L67 271 42 252 25 218 M67 271 L77 236 69 204 82 176 M42 252 L24 263 8 257 M92 302 L62 321 42 350 17 362 M62 321 L66 354 51 382 M92 302 L119 281 145 286 169 270 M119 281 L130 249 151 229 M92 302 L112 333 111 364 130 391" />
+          <path class="fine" d="M25 218 L8 196 M82 176 L101 153 M17 362 L4 385 M51 382 L38 407 M169 270 L190 252 M151 229 L162 207 M130 391 L148 414"/>
+          <path d="M908 286 L934 254 956 236 977 201 M934 254 L925 220 940 188 930 158 M956 236 L978 250 996 244 M908 286 L939 307 958 336 984 350 M939 307 L932 340 949 369 M908 286 L881 267 856 273 832 255 M881 267 L870 235 849 216 M908 286 L889 318 891 350 873 379"/>
+          <path class="fine" d="M977 201 L993 179 M930 158 L912 135 M984 350 L998 372 M949 369 L962 395 M832 255 L810 238 M849 216 L838 194 M873 379 L854 402"/>
+        </g>
+      </svg>`;
+      document.body.append(layer);
+    }
+    layer.classList.remove("visible");
+    void layer.offsetWidth;
+    layer.classList.add("visible");
+    clearTimeout(glassDamageTimer);
+    glassDamageTimer = setTimeout(() => layer.classList.remove("visible"), 2500);
+  }
   mountDrive();
 })();
 </script></body></html>
