@@ -3376,6 +3376,7 @@ dialog.wide{width:min(948px,96vw)}
     #glassDamage path{fill:none;stroke:#e5f0f8;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;opacity:.82}
     #glassDamage .fine{stroke:#b8c9d8;stroke-width:.7;opacity:.68}
     #glassDamage .bright{stroke:#fff;stroke-width:2;opacity:.48}
+    #glassDamage .chip{fill:none;stroke:#fff;stroke-width:1;opacity:.72}
     @keyframes glassDamageFlash{0%{opacity:0}7%{opacity:1}18%{opacity:.92}100%{opacity:.72}}
     @media(prefers-reduced-motion:reduce){#glassDamage.visible{animation:none;opacity:.75}}
   `;
