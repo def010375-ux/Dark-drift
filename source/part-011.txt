@@ -3494,13 +3494,16 @@ varying vec2 v;void main(){v=uv; gl_Position=vec4(position.xy,0.,1.);}`, fragmen
         wc.quaternion.copy(freeCam.quaternion);
         wc.updateMatrixWorld(true);
       }
+      const renderState = freeCam?.active ? { ...st, s: -freeCam.position.z, x: freeCam.position.x } : st;
       u.localBeam.value.extractRotation(freeCam?.active ? wc.matrixWorld : cam.matrixWorld).multiply(cam.projectionMatrixInverse);
-      updateScene(st);
-      updRoad.wind(renderer, st.s, t);
-      updSnow(st);
-      updateShadows(st);
-      handShutter.begin(st, prior);
-      updateCar(st, rear);
+      updateScene(renderState);
+      updRoad.wind(renderer, renderState.s, t);
+      if (!freeCam?.active) {
+        updSnow(st);
+        updateShadows(st);
+        handShutter.begin(st, prior);
+        updateCar(st, rear);
+      }
       u.tick.value = t;
       u.view.value = st.look + userYaw;
       u.peek.value = freeCam?.active ? 1 : +peek;
@@ -3510,7 +3513,7 @@ varying vec2 v;void main(){v=uv; gl_Position=vec4(position.xy,0.,1.);}`, fragmen
       belowDash.quaternion.copy(wc.quaternion).multiply(rotationInv.copy(cam.quaternion).invert());
       belowDash.position.copy(wc.position).sub(offsetEye.copy(cam.position).applyQuaternion(belowDash.quaternion));
       belowDash.visible = !peek && !freeCam?.active;
-      updRoad(t, st.s, wc);
+      updRoad(t, renderState.s, wc);
       cacheFog(wc);
       renderer.setRenderTarget(landscape);
       if (detail.trees && !exporting) updForest.renderFront(renderer, wc);
