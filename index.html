@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#020304"><meta name="apple-mobile-web-app-title" content="DARK DRIFT">
+<title>DARK DRIFT</title>
+<style>html,body{margin:0;min-height:100%;background:#050609;color:#eee;font:16px system-ui,sans-serif}body{display:grid;place-items:center;padding:24px;box-sizing:border-box}#status{max-width:34rem;text-align:center;line-height:1.6;color:#c5c6c7}</style>
+</head><body><div id="status">Загрузка DARK DRIFT…</div>
+<script>
+(async()=>{const status=document.getElementById('status');try{
+const parts=["part-001.txt","part-002.txt","part-003.txt","part-004.txt","part-005.txt","part-006.txt","part-007.txt","part-008.txt","part-009.txt","part-010.txt","part-011.txt","part-012.txt","part-013.txt","part-014.txt","part-015.txt","part-016.txt","part-017.txt","part-018.txt","part-019.txt","part-020.txt","part-021.txt","part-022.txt","part-023.txt","part-024.txt"];
+const responses=await Promise.all(parts.map(name=>fetch('./source/'+name)));
+const bad=responses.findIndex(r=>!r.ok);if(bad!==-1)throw new Error('Не удалось загрузить часть '+(bad+1));
+const chunks=await Promise.all(responses.map(r=>r.text()));const game=chunks.join('');
+if(!game.startsWith('<!DOCTYPE html>')||!game.trimEnd().endsWith('</html>'))throw new Error('Проверка исходника не пройдена');
+document.open();document.write(game);document.close();
+}catch(error){status.textContent='Не удалось запустить DARK DRIFT: '+error.message;}})();
+</script></body></html>
