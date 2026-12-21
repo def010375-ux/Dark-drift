@@ -3447,6 +3447,9 @@ varying vec2 v;void main(){v=uv; gl_Position=vec4(position.xy,0.,1.);}`, fragmen
       sortedLights.sort((a, b) => rankLamp(a) - rankLamp(b) || b.z - a.z);
       while (sortedLights.length < 6) sortedLights.push(darkLampSlots[sortedLights.length]);
       for (let i = 0; i < 6; i++) lightUniforms.lamps.value[i].copy(sortedLights[i]);
+      if (window.__darkDriftLowDevice?.active) {
+        for (let i = 1; i < 6; i++) lightUniforms.lamps.value[i].w = -1;
+      }
       st.sorted = sortedLights;
       const sky = 0.45 + 0.21 * cos(0.031 * s - 0.46) + 0.12 * sin(0.069 * s);
       lightUniforms.skyGlow.value = sky;
