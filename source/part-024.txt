@@ -1,0 +1,3226 @@
+         el.setAttribute("aria-label", keysByName[key]);
+          el.setAttribute("role", "slider");
+          el.setAttribute("aria-valuemin", steering ? -100 : 0);
+          el.setAttribute("aria-valuemax", "100");
+          el.setAttribute("aria-orientation", steering ? "horizontal" : "vertical");
+          el.setAttribute("aria-valuenow", "0");
+          el.innerHTML = '<i class="axisRail"><i class="axisFill"></i><i class="axisThumb"></i></i>' + (steering ? icon("M14 6l-6 6 6 6") + icon("M10 6l6 6-6 6") : icon("M6 17l6-6 6 6M6 10l6-6 6 6"));
+          drawAxis(el, key, 0);
+          originals.get(steering ? "KeyA" : "KeyW").parentElement.append(el);
+          originals.set(key, el);
+          el.onpointerdown = (e) => {
+            if (mode !== "run" || el.hidden || owners.has(key) || e.button !== 0 || car.crashing || window.pioneer.open) return;
+            e.preventDefault();
+            el.setPointerCapture(e.pointerId);
+            audioDrive.wake();
+            owners.set(key, { el, id: e.pointerId, track: el.firstElementChild.getBoundingClientRect() });
+            el.classList.add("engaged");
+            moveAxis(e);
+          };
+          el.onpointermove = moveAxis;
+          el.onpointerup = el.onlostpointercapture = el.onpointercancel = (e) => {
+            if (owners.get(key)?.id === e.pointerId) releaseAxis(key);
+          };
+          el.oncontextmenu = (e) => e.preventDefault();
+        }
+        function active(cfg, key) {
+          if (key === "Steer") return cfg.steer;
+          if (key === "Throttle") return cfg.gas;
+          if (key === "KeyA" || key === "KeyD") return !cfg.steer;
+          if (key === "KeyW") return !cfg.gas;
+          return true;
+        }
+        function labels() {
+          const notes = get("keySheet").querySelectorAll("dd");
+          notes[0].textContent = tr(saved.steer ? "\u0412\u0435\u0434\u0438 \u0432\u043B\u0435\u0432\u043E \u0438\u043B\u0438 \u0432\u043F\u0440\u0430\u0432\u043E" : "\u041A\u043D\u043E\u043F\u043A\u0438 \u0441\u043E \u0441\u0442\u0440\u0435\u043B\u043A\u0430\u043C\u0438");
+          notes[1].textContent = tr(saved.gas ? "\u0412\u0435\u0434\u0438 \u0432\u0432\u0435\u0440\u0445 \u0434\u043B\u044F \u0440\u0430\u0437\u0433\u043E\u043D\u0430" : "\u041A\u043D\u043E\u043F\u043A\u0438 \u043F\u0435\u0434\u0430\u043B\u0435\u0439");
+        }
+        const opener = document.createElement("button");
+        opener.id = "editTouch";
+        opener.type = "button";
+        opener.setAttribute("aria-haspopup", "dialog");
+        opener.setAttribute("aria-controls", "touchEditor");
+        opener.innerHTML = icon("M3 5h7v6H3zM14 5h7v6h-7zM3 15h18v4H3z") + "<span>\u0423\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435 \u043D\u0430 \u044D\u043A\u0440\u0430\u043D\u0435</span>" + icon("m9 6 6 6-6 6");
+        get("openControls").after(opener);
+        const stage = document.createElement("div"), dialog = document.createElement("dialog");
+        stage.id = "touchArea";
+        stage.setAttribute("aria-hidden", "true");
+        dialog.id = "touchEditor";
+        dialog.innerHTML = `<div id="touchTools">
+   <div class="touchHeader">
+    <div class="touchTitle"><strong id="touchName"></strong><small id="touchHow"></small></div>
+    <button id="swapTouch">${icon("M3 8h18m-4-4 4 4-4 4M21 16H3m4-4-4 4 4 4")}</button>
+    <button id="resetTouch">${icon("M4 4v6h6M4 10a8.3 8.3 0 1 1 1 7")}<span></span></button>
+    <button id="cancelTouch">${icon("M6 6l12 12M6 18 18 6")}<span></span></button>
+    <button id="saveTouch">${icon("m4 12 5 5L20 6")}<span></span></button>
+   </div>
+   <div class="touchRanges">
+     <label><span></span><output for="editSize"></output><input type="range" id="editSize" min="75" max="175" step="5"></label>
+     <label><span></span><output for="editOpacity"></output><input type="range" id="editOpacity" min="0" max="80" step="5"></label>
+   </div>
+   <div class="touchModes">
+    <button type="button" id="steerMode"><span></span><i aria-hidden="true"></i></button>
+    <button type="button" id="gasMode"><span></span><i aria-hidden="true"></i></button>
+   </div>
+  </div>`;
+        document.body.append(stage, dialog);
+        const size = get("editSize"), fade = get("editOpacity"), buttons = /* @__PURE__ */ new Map();
+        const valueOf = (input) => +input.value;
+        const bounds = () => stage.getBoundingClientRect();
+        function metrics() {
+          const a = bounds(), w2 = innerWidth, h2 = innerHeight;
+          const width = w2 <= 560 ? clamp2(0.158 * w2, 45, 75) : clamp2(Math.min(0.16 * w2, 0.118 * h2 + 0.04 * w2), 48, 108);
+          return { a, width, height: clamp2(0.16 * h2, 54, 80), gap: clamp2(w2 * 0.011, 4, 12) };
+        }
+        function layoutFor(cfg, m) {
+          const { a, width, height, gap } = m, boxes = {};
+          const steering = cfg.steer ? ["Steer"] : ["KeyA", "KeyD"];
+          const pedals = ["Space", "KeyS", cfg.gas ? "Throttle" : "KeyW"];
+          const order = cfg.left ? [...pedals.reverse(), ...steering] : [...steering, ...pedals];
+          const split = cfg.left ? pedals.length : steering.length;
+          for (const k of order) {
+            const scale = cfg[k].size / 100;
+            const horizontal = k === "Steer", vertical = k === "Throttle";
+            const gasWidth = clamp2(width * 0.84, 48, 74);
+            const wheelWidth = Math.min(clamp2(2.42 * width, 134, 248), a.width - 3 * gap - width * 2 - (cfg.gas ? gasWidth : width) - 1);
+            const baseW = horizontal ? wheelWidth : vertical ? gasWidth : width;
+            const baseH = vertical ? clamp2(height * 2.35, 120, 188) : height + (k === "KeyW" ? 8 : 0);
+            const w2 = clamp2(baseW * scale, horizontal ? 110 : 44, a.width);
+            const h2 = clamp2(baseH * scale, vertical ? 92 : 44, a.height);
+            boxes[k] = { x: 0, y: a.height - h2, w: w2, h: h2 };
+          }
+          let start = 0, end = a.width;
+          const slot = (k) => cfg[k].x == null || k === "Steer" || k === "Throttle" ? boxes[k].w : width;
+          for (const k of order.slice(0, split)) {
+            boxes[k].x = start;
+            start += slot(k) + gap;
+          }
+          for (const k of order.slice(split).reverse()) {
+            end -= slot(k);
+            boxes[k].x = end;
+            end -= gap;
+          }
+          const placed = [];
+          for (const k of [...order].sort((a2, b) => Number(cfg[a2].x != null) - Number(cfg[b].x != null))) {
+            const box = boxes[k], { w: w2, h: h2 } = box, dx = a.width - w2, dy = a.height - h2;
+            const x = cfg[k].x == null ? clamp2(box.x, 0, dx) : cfg[k].x * dx;
+            const y = cfg[k].y == null ? dy : cfg[k].y * dy;
+            const xs = [x, 0, dx], ys = [y, 0, dy];
+            for (const p of placed) {
+              xs.push(p.x - w2 - 4, p.x + p.w + 4);
+              ys.push(p.y - h2 - 4, p.y + p.h + 4);
+            }
+            let best2 = Infinity;
+            for (const u2 of xs) for (const v of ys) {
+              if (u2 < 0 || u2 > dx || v < 0 || v > dy) continue;
+              const d = (u2 - x) ** 2 + (v - y) ** 2;
+              if (d >= best2 || placed.some((p) => u2 < p.x + p.w + 3.99 && u2 + w2 + 3.99 > p.x && v < p.y + p.h + 3.99 && v + h2 + 3.99 > p.y)) continue;
+              box.x = u2;
+              box.y = v;
+              best2 = d;
+            }
+            if (best2 === Infinity) {
+              if (cfg.steer || cfg.gas) {
+                const minWidth = (code) => code === "Steer" ? 100 : 44;
+                const sum = (fn) => order.reduce((n, code) => n + fn(code), 0);
+                const spare = a.width - 4 * (order.length - 1) - sum(minWidth);
+                if (spare >= 0) {
+                  const ratio = Math.min(1, spare / Math.max(1, sum((code) => boxes[code].w - minWidth(code))));
+                  let origin = 0;
+                  for (const code of order) {
+                    const item = boxes[code];
+                    item.w = minWidth(code) + (item.w - minWidth(code)) * ratio;
+                    item.x = origin;
+                    item.y = a.height - item.h;
+                    origin += item.w + 4;
+                  }
+                  break;
+                }
+              }
+              const cols = a.width >= a.height ? 3 : 2, rows = Math.ceil(order.length / cols);
+              const cw = (a.width + 4) / cols, ch = (a.height + 4) / rows;
+              order.forEach((code, i) => {
+                const b = boxes[code];
+                b.w = Math.min(b.w, cw - 4);
+                b.h = Math.min(b.h, ch - 4);
+                b.x = i % cols * cw + (i % cols === cols - 1 ? cw - 4 - b.w : 0);
+                b.y = a.height - b.h - Math.floor(i / cols) * ch;
+              });
+              break;
+            }
+            placed.push(box);
+          }
+          return boxes;
+        }
+        function position(el, box, area2) {
+          el.style.left = area2.left + box.x + "px";
+          el.style.top = area2.top + box.y + "px";
+        }
+        function render(cfg, targets, preview) {
+          const m = metrics(), boxes = layoutFor(cfg, m);
+          for (const [k, el] of targets) {
+            const b = boxes[k], s = cfg[k];
+            el.hidden = !b;
+            if (!b) continue;
+            position(el, b, m.a);
+            el.style.width = b.w + "px";
+            el.style.height = b.h + "px";
+            el.style.opacity = String(1 - s.fade / 100);
+            el.style.setProperty("--keyScale", String(Math.min(b.w / m.width, b.h / m.height, s.size / 100)));
+            if (preview) el.setAttribute("aria-pressed", String(k === selected));
+          }
+          if (!preview) {
+            const byHeight = Object.values(boxes).sort((a, b) => b.y - a.y);
+            for (const id of ["speedo", "status"]) {
+              let floor = m.height + 15;
+              for (const b of byHeight) {
+                if (id === "speedo" ? b.x > 142 : b.x + b.w < m.a.width - 142) continue;
+                const top = m.a.height - b.y;
+                if (top > floor - 8 && top - b.h < floor + 48) floor = top + 10;
+              }
+              get(id).style.bottom = "calc(var(--edgeB) + " + floor + "px)";
+            }
+          }
+        }
+        function apply() {
+          labels();
+          const custom = !unchanged(saved);
+          get("touch").classList.toggle("freeKeys", custom);
+          if (custom) render(saved, originals, false);
+          else {
+            for (const [k, b] of originals) {
+              b.hidden = !active(saved, k);
+              if (!b.hidden) b.removeAttribute("style");
+            }
+            for (const id of ["speedo", "status"]) get(id).style.removeProperty("bottom");
+          }
+        }
+        function select(k) {
+          selected = k;
+          get("touchName").textContent = tr(keysByName[k]);
+          size.value = draft[k].size;
+          fade.value = draft[k].fade;
+          for (const range of [size, fade]) {
+            range.previousElementSibling.textContent = range.value + "%";
+            range.style.setProperty("--fill", 100 * (valueOf(range) - range.min) / (range.max - range.min) + "%");
+          }
+          get("swapTouch").setAttribute("aria-pressed", String(draft.left));
+          get("steerMode").setAttribute("aria-pressed", String(draft.steer));
+          get("gasMode").setAttribute("aria-pressed", String(draft.gas));
+          render(draft, buttons, true);
+        }
+        function move(e) {
+          if (!held || held.id !== e.pointerId) return;
+          const rect = held.rect, area2 = held.area;
+          const x = clamp2(rect.left - area2.left + e.clientX - held.startX, 0, area2.width - rect.width);
+          const y = clamp2(rect.top - area2.top + e.clientY - held.startY, 0, area2.height - rect.height);
+          if (Math.hypot(e.clientX - held.startX, e.clientY - held.startY) < 3 && !held.pos) return;
+          held.pos = { x: x / Math.max(1, area2.width - rect.width), y: y / Math.max(1, area2.height - rect.height) };
+          position(held.el, { x, y }, area2);
+        }
+        function release(commit) {
+          if (!held) return;
+          const item = held;
+          held = null;
+          item.el.classList.remove("moving");
+          if (item.el.hasPointerCapture(item.id)) item.el.releasePointerCapture(item.id);
+          if (commit && item.pos) Object.assign(draft[selected], item.pos);
+          select(selected);
+        }
+        for (const [k, original] of originals) {
+          const el = original.cloneNode(true);
+          el.classList.add("editKey");
+          el.type = "button";
+          if (el.classList.contains("touchAxis")) {
+            for (const attr of ["role", "aria-orientation", "aria-valuemin", "aria-valuemax", "aria-valuenow"]) el.removeAttribute(attr);
+            drawAxis(el, k, k === "Steer" ? 0 : 0.4);
+          }
+          el.onpointerdown = (e) => {
+            if (held || e.button !== 0) return;
+            e.preventDefault();
+            select(k);
+            el.setPointerCapture(e.pointerId);
+            held = { el, id: e.pointerId, startX: e.clientX, startY: e.clientY, rect: el.getBoundingClientRect(), area: bounds() };
+            el.classList.add("moving");
+          };
+          el.onpointermove = move;
+          el.onpointerup = (e) => {
+            if (held?.id === e.pointerId) {
+              move(e);
+              release(true);
+            }
+          };
+          el.onpointercancel = el.onlostpointercapture = (e) => {
+            if (held?.id === e.pointerId) release(false);
+          };
+          el.onclick = (e) => {
+            if (!held && e.detail === 0) select(k);
+          };
+          buttons.set(k, el);
+          dialog.append(el);
+        }
+        function label(el, key) {
+          el.title = tr(key);
+          el.setAttribute("aria-label", tr(key));
+          const span = el.querySelector("span");
+          if (span) span.textContent = tr(key);
+        }
+        function open() {
+          if (mode !== "pause" || dialog.open) return;
+          clearKeys();
+          drag = null;
+          draft = clean(saved);
+          dialog.setAttribute("aria-label", tr("\u0423\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435 \u043D\u0430 \u044D\u043A\u0440\u0430\u043D\u0435"));
+          get("touchHow").textContent = tr("\u041A\u043E\u0441\u043D\u0438\u0441\u044C \u0438\u043B\u0438 \u043F\u0435\u0440\u0435\u0442\u0430\u0449\u0438");
+          label(get("steerMode"), "\u0421\u043B\u0430\u0439\u0434\u0435\u0440 \u0440\u0443\u043B\u044F");
+          label(get("gasMode"), "\u0421\u043B\u0430\u0439\u0434\u0435\u0440 \u0433\u0430\u0437\u0430");
+          for (const [key, b] of buttons) label(b, keysByName[key]);
+          for (const [id, title] of [["resetTouch", "\u0421\u0431\u0440\u043E\u0441\u0438\u0442\u044C"], ["cancelTouch", "\u041E\u0442\u043C\u0435\u043D\u0430"], ["saveTouch", "\u0421\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C"], ["swapTouch", "\u041F\u043E\u043C\u0435\u043D\u044F\u0442\u044C \u0441\u0442\u043E\u0440\u043E\u043D\u044B"]]) label(get(id), title);
+          for (const [el, title] of [[size, "\u0420\u0430\u0437\u043C\u0435\u0440"], [fade, "\u041F\u0440\u043E\u0437\u0440\u0430\u0447\u043D\u043E\u0441\u0442\u044C"]]) {
+            el.setAttribute("aria-label", tr(title));
+            el.parentElement.firstChild.textContent = tr(title);
+          }
+          get("pause").classList.add("editingTouch");
+          dialog.showModal();
+          select(draft.gas ? "Throttle" : "KeyW");
+        }
+        function finish2(save) {
+          release(false);
+          if (save) {
+            saved = clean(draft);
+            try {
+              if (unchanged(saved)) localStorage.removeItem(storageKey);
+              else localStorage.setItem(storageKey, JSON.stringify(saved));
+            } catch {
+              get("editTouch").querySelector("span").textContent = tr("\u0423\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435 \u043D\u0430 \u044D\u043A\u0440\u0430\u043D\u0435") + " \xB7 " + tr("\u0422\u043E\u043B\u044C\u043A\u043E \u043D\u0430 \u0432\u0440\u0435\u043C\u044F \u0438\u0433\u0440\u044B");
+            }
+            apply();
+          }
+          draft = null;
+          clearKeys();
+          dialog.close();
+          get("pause").classList.remove("editingTouch");
+          opener.focus({ preventScroll: true });
+        }
+        for (const [id, key, on, off] of [["steerMode", "steer", "Steer", "KeyA"], ["gasMode", "gas", "Throttle", "KeyW"]]) {
+          get(id).onclick = () => {
+            release(false);
+            draft[key] = !draft[key];
+            select(draft[key] ? on : off);
+          };
+        }
+        opener.onclick = open;
+        dialog.oncancel = (e) => {
+          e.preventDefault();
+          finish2(false);
+        };
+        get("cancelTouch").onclick = () => finish2(false);
+        get("saveTouch").onclick = () => finish2(true);
+        get("resetTouch").onclick = () => {
+          release(false);
+          draft = clean();
+          select("KeyW");
+        };
+        get("swapTouch").onclick = () => {
+          release(false);
+          draft.left = !draft.left;
+          for (const k of codes) if (draft[k].x != null) draft[k].x = 1 - draft[k].x;
+          select(selected);
+        };
+        size.oninput = fade.oninput = () => {
+          release(false);
+          draft[selected].size = valueOf(size);
+          draft[selected].fade = valueOf(fade);
+          select(selected);
+        };
+        const refreshLayout = () => {
+          if (dialog.open) {
+            release(false);
+            select(selected);
+          } else if (!unchanged(saved)) apply();
+        };
+        watchWindow("resize", () => {
+          centerAxes();
+          refreshLayout();
+        });
+        watchWindow("blur", () => release(false));
+        if (window.ResizeObserver) {
+          const ro = new ResizeObserver(refreshLayout);
+          ro.observe(stage);
+          lifetime.signal.addEventListener("abort", () => ro.disconnect(), { once: true });
+        }
+        return { apply, axes, clear: centerAxes, labels, get steering() {
+          return owners.has("Steer");
+        } };
+      }, deviceToken = function(p) {
+        return JSON.stringify([p.id, p.index]);
+      }, makePadInput = function(cfg, notify) {
+        const actions = ["hand", "wipe", "pause", "restart"];
+        const down = [], blocked = [], edge = [];
+        let current2 = null, waiting = false, capturing = "", error2 = "";
+        let deviceId = "", deviceKey = "";
+        const same = (p) => p && current2 && p.index === current2.index && p.id === current2.id;
+        const unit = (x) => Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0;
+        const range = (x, percent) => {
+          const z = Math.min(0.99, unit(percent / 100));
+          return Math.max(0, (unit(x) - z) / (1 - z));
+        };
+        function cancel() {
+          if (capturing) waiting = true;
+          capturing = error2 = "";
+        }
+        function reset() {
+          cancel();
+          down.length = blocked.length = edge.length = 0;
+          current2 = null;
+          waiting = false;
+          clearKeys();
+        }
+        function capture(action) {
+          if (!actions.includes(action)) return false;
+          if (!current2) {
+            error2 = "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0438 \u0433\u0435\u0439\u043C\u043F\u0430\u0434 \u0438\u043B\u0438 \u0432\u044B\u0431\u0435\u0440\u0438 \u043A\u043B\u0430\u0432\u0438\u0430\u0442\u0443\u0440\u0443";
+            return false;
+          }
+          capturing = action;
+          error2 = "";
+          return true;
+        }
+        function assign(index) {
+          if (index === 6 || index === 7 || index === 16 || index > 127) {
+            error2 = "\u0412\u044B\u0431\u0435\u0440\u0438 \u0434\u0440\u0443\u0433\u0443\u044E \u043A\u043D\u043E\u043F\u043A\u0443";
+            return false;
+          }
+          const old = cfg[capturing];
+          const other = actions.find((a) => cfg[a] === index);
+          if (other) cfg[other] = old;
+          cfg[capturing] = index;
+          cancel();
+          return old !== index;
+        }
+        function read() {
+          let pads = [];
+          try {
+            pads = Array.from(navigator.getGamepads?.() || []).filter((p) => p && p.connected);
+          } catch {
+          }
+          if (deviceKey !== cfg.device) {
+            deviceKey = cfg.device;
+            deviceId = "";
+            try {
+              if (deviceKey) deviceId = JSON.parse(deviceKey)[0];
+            } catch {
+            }
+          }
+          const pad = (cfg.device && cfg.mode === "gamepad" ? pads.find((p) => deviceToken(p) === cfg.device) || pads.find((p) => p.id === deviceId) : pads.find((p) => p.mapping === "standard") || pads[0]) || null;
+          const active = !!pad && cfg.mode !== "keyboard";
+          const changed = active ? !same(pad) : !!current2;
+          if (changed) {
+            const lost = current2 && !pads.some(same);
+            reset();
+            if (lost) {
+              if (mode === "run") pause();
+              error2 = "\u0413\u0435\u0439\u043C\u043F\u0430\u0434 \u043E\u0442\u043A\u043B\u044E\u0447\u0451\u043D";
+            }
+            if (active) {
+              current2 = pad;
+              waiting = true;
+            }
+          }
+          let steer = 0, gas = 0, brake = 0, hand = 0, rebound = false;
+          if (active) {
+            const value = (i) => unit(pad.buttons[i]?.value);
+            const binding = !!capturing;
+            let chosen = -1;
+            down.length = blocked.length = edge.length = pad.buttons.length;
+            for (let i = 0; i < pad.buttons.length; i++) {
+              const held = pad.buttons[i]?.pressed || value(i) > 0.5;
+              if (!held) blocked[i] = false;
+              else if (changed || binding) blocked[i] = true;
+              if (binding && held && !down[i] && chosen < 0) chosen = i;
+              edge[i] = held && !down[i] && !blocked[i];
+              down[i] = held;
+            }
+            if (binding) {
+              if (chosen >= 0) rebound = assign(chosen);
+            } else {
+              if (edge[cfg.pause]) pause();
+              else if (edge[cfg.restart] && (mode !== "pause" || get("keySheet").hidden)) restartGrid();
+              else if (mode === "crash" && edge[0] && !actions.some((a) => cfg[a] === 0)) restartGrid();
+              else if (edge[cfg.wipe] && mode === "run") driverWipe();
+              const x = pad.axes[0] || 0;
+              steer = Math.sign(x) * Math.pow(range(Math.abs(x), cfg.stick), 100 / Math.max(1, cfg.sensitivity));
+              gas = range(value(7), cfg.trigger);
+              brake = range(value(6), cfg.trigger);
+              hand = blocked[cfg.hand] ? 0 : value(cfg.hand);
+              if (waitForTriggers) waiting = true;
+              if (waiting) {
+                if (!gas && !brake) waiting = waitForTriggers = false;
+                else gas = brake = 0;
+              }
+              if (mode === "ready" && (gas > 0.12 || brake > 0.12)) introGo();
+            }
+          }
+          notify({ pads, pad, active, steer, gas, brake, hand, waiting, capturing, error: error2, rebound });
+          if (!capturing) error2 = "";
+          return active ? { steer, digital: false, throttle: gas, brake, handbrake: hand, assist: assisted } : null;
+        }
+        return { read, reset, get active() {
+          return !!current2;
+        }, get capturing() {
+          return capturing;
+        }, capture, cancel };
+      }, makeDesktopPad = function() {
+        const defaults = { mode: "auto", device: "", sensitivity: 100, stick: 9, trigger: 5, hand: 5, wipe: 1, pause: 9, restart: 3 };
+        const methods = { auto: "\u0410\u0432\u0442\u043E\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438", keyboard: "\u041A\u043B\u0430\u0432\u0438\u0430\u0442\u0443\u0440\u0430", gamepad: "\u0413\u0435\u0439\u043C\u043F\u0430\u0434" };
+        const actions = { hand: "\u0420\u0443\u0447\u043D\u0438\u043A", wipe: "\u0414\u0432\u043E\u0440\u043D\u0438\u043A\u0438", pause: "\u041F\u0430\u0443\u0437\u0430", restart: "\u0420\u0435\u0441\u0442\u0430\u0440\u0442" };
+        const ranges = { sensitivity: ["\u0427\u0443\u0432\u0441\u0442\u0432\u0438\u0442\u0435\u043B\u044C\u043D\u043E\u0441\u0442\u044C \u0440\u0443\u043B\u044F", 50, 150], stick: ["\u041C\u0451\u0440\u0442\u0432\u0430\u044F \u0437\u043E\u043D\u0430 \u0441\u0442\u0438\u043A\u0430", 0, 35], trigger: ["\u041C\u0451\u0440\u0442\u0432\u0430\u044F \u0437\u043E\u043D\u0430 \u043A\u0443\u0440\u043A\u043E\u0432", 0, 30] };
+        const names = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "LS", "RS", "\u2191", "\u2193", "\u2190", "\u2192"];
+        const cfg = { ...defaults };
+        try {
+          const stored = JSON.parse(readPref("pad.v1", "{}"));
+          if (Object.hasOwn(methods, stored.mode)) cfg.mode = stored.mode;
+          if (typeof stored.device === "string") cfg.device = stored.device;
+          for (const [k, [, lo, hi]] of Object.entries(ranges))
+            if (Number.isInteger(stored[k])) cfg[k] = Math.min(hi, Math.max(lo, stored[k]));
+          const buttons = Object.keys(actions).map((k) => stored[k]);
+          if (new Set(buttons).size === buttons.length && buttons.every((n) => Number.isInteger(n) && n >= 0 && n <= 127 && ![6, 7, 16].includes(n)))
+            for (const k in actions) cfg[k] = stored[k];
+        } catch {
+        }
+        const save = () => writePref("pad.v1", JSON.stringify(cfg));
+        const sheet = get("keySheet"), list = sheet.querySelector("dl");
+        const controls = document.createElement("section");
+        controls.id = "padOptions";
+        const txt = (k) => `<span data-pad-label="${k}"></span>`;
+        controls.innerHTML = `
+  <div class="padHeading"><span id="padLabel" data-pad-label="\u0421\u043F\u043E\u0441\u043E\u0431 \u0443\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u044F"></span><span id="padConnection" role="status"></span></div>
+  <div id="padMethods" role="group" aria-labelledby="padLabel">${Object.entries(methods).map(([m, k]) => `<button type="button" value="${m}" data-pad-label="${k}"></button>`).join("")}</div>
+  <p id="padHelp" hidden></p>
+  <div id="padDetails" hidden>
+   <label id="padDeviceRow">${txt("\u0423\u0441\u0442\u0440\u043E\u0439\u0441\u0442\u0432\u043E")}<select id="padDevice"></select></label>
+   <div id="padTest">
+    ${[["steer", "\u0420\u0443\u043B\u044C", "\u041B\u0435\u0432\u044B\u0439 \u0441\u0442\u0438\u043A"], ["gas", "\u0413\u0430\u0437", "RT"], ["brake", "\u0422\u043E\u0440\u043C\u043E\u0437", "LT"]].map(([key, title, control]) => `<div>${txt(title)}<strong>${key === "steer" ? txt(control) : control}</strong><i dir="ltr"><b id="pad-${key}"></b></i></div>`).join("")}
+   </div>
+   <div id="padRanges">${Object.entries(ranges).map(([k, [label, lo, hi]]) => `<label for="pad-${k}">${txt(label)}<input type="range" dir="ltr" id="pad-${k}" min="${lo}" max="${hi}" step="1"><output for="pad-${k}"></output></label>`).join("")}</div>
+   <div class="padHeading">${txt("\u041D\u0430\u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435 \u043A\u043D\u043E\u043F\u043E\u043A")}<button id="padReset" type="button" data-pad-label="\u041F\u043E \u0443\u043C\u043E\u043B\u0447\u0430\u043D\u0438\u044E"></button></div>
+   <div id="padButtons">${Object.entries(actions).map(([k, label]) => `<button type="button" value="${k}">${txt(label)}<bdi></bdi></button>`).join("")}</div>
+   <p id="padAction" role="status" hidden></p>
+  </div>`;
+        list.before(controls);
+        const methodsUI = [...get("padMethods").children], bindUI = [...get("padButtons").children];
+        const link = get("padConnection"), hint = get("padHelp"), note = get("padAction"), device = get("padDevice");
+        const test = ["steer", "gas", "brake"].map((k) => get("pad-" + k));
+        const set = (el, text) => {
+          if (el.textContent !== text) el.textContent = text;
+        };
+        const show = (el, y) => {
+          if (el.hidden === !!y) el.hidden = !y;
+        };
+        const rangePaint = (k) => {
+          const ctrl = get("pad-" + k);
+          ctrl.value = cfg[k];
+          ctrl.style.setProperty("--level", (cfg[k] - ctrl.min) / (ctrl.max - ctrl.min) * 100 + "%");
+          ctrl.nextElementSibling.value = cfg[k] + "%";
+        };
+        for (const k in ranges) get("pad-" + k).oninput = (e) => {
+          cfg[k] = +e.target.value;
+          rangePaint(k);
+          save();
+        };
+        let state = null, deviceKey = "", lastState = "", lost = false;
+        function refresh2(s, force = false) {
+          state = s;
+          if (s.rebound) save();
+          if (s.error === "\u0413\u0435\u0439\u043C\u043F\u0430\u0434 \u043E\u0442\u043A\u043B\u044E\u0447\u0451\u043D") {
+            lost = true;
+            if (mode === "pause") flash(tr(s.error));
+          } else if (s.active) lost = false;
+          if ((sheet.hidden || mode !== "pause") && !force) {
+            lastState = "";
+            return;
+          }
+          const { pad, pads, active, capturing, error: error2, waiting } = s;
+          const expanded = active || cfg.mode === "gamepad";
+          const nextDevices = JSON.stringify(pads.map((p) => [p.id, p.index, p.mapping]));
+          if (force || deviceKey !== nextDevices) {
+            deviceKey = nextDevices;
+            const options = [new Option(tr("\u0410\u0432\u0442\u043E\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438"), "")];
+            for (const p of pads) {
+              const name = p.id?.replace(/\s*\((?:STANDARD GAMEPAD|Vendor:).*$/i, "") || tr("\u0413\u0435\u0439\u043C\u043F\u0430\u0434 {0}", p.index + 1);
+              const sameName = pads.some((q) => q !== p && q.id === p.id);
+              options.push(new Option(sameName ? name + " \xB7 " + (p.index + 1) : name, deviceToken(p)));
+            }
+            if (cfg.device && !options.some((o) => o.value === cfg.device) && !active) options.push(new Option(tr("\u041D\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D"), cfg.device));
+            device.replaceChildren(...options);
+            device.value = cfg.mode === "auto" ? "" : active && cfg.device ? deviceToken(pad) : cfg.device;
+          }
+          const key = [cfg.mode, cfg.device, active, pad?.index, waiting, capturing, error2, lost, deviceKey].join("|");
+          if (force || s.rebound || lastState !== key) {
+            lastState = key;
+            for (const btn of methodsUI) btn.setAttribute("aria-pressed", String(btn.value === cfg.mode));
+            show(list, !expanded);
+            show(get("padDetails"), expanded);
+            show(get("padDeviceRow"), cfg.mode === "gamepad" || pads.length > 1);
+            set(link, tr("\u0413\u0435\u0439\u043C\u043F\u0430\u0434") + " \xB7 " + tr(pad ? "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D" : "\u041D\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D"));
+            link.classList.toggle("connected", !!pad);
+            const help = cfg.mode === "keyboard" ? "" : lost ? tr("\u0413\u0435\u0439\u043C\u043F\u0430\u0434 \u043E\u0442\u043A\u043B\u044E\u0447\u0451\u043D") : !pad ? tr("\u041D\u0430\u0436\u043C\u0438 \u043B\u044E\u0431\u0443\u044E \u043A\u043D\u043E\u043F\u043A\u0443 \u043D\u0430 \u0433\u0435\u0439\u043C\u043F\u0430\u0434\u0435") : waiting ? tr("\u041E\u0442\u043F\u0443\u0441\u0442\u0438 \u043A\u0443\u0440\u043A\u0438") : "";
+            set(hint, help);
+            show(hint, !!help);
+            for (const b of bindUI) {
+              const n = cfg[b.value], pending = capturing === b.value;
+              b.disabled = !active;
+              b.setAttribute("aria-pressed", String(pending));
+              set(b.lastElementChild, pending ? "\u2026" : !pad || pad.mapping === "standard" ? names[n] || tr("\u041A\u043D\u043E\u043F\u043A\u0430 {0}", n) : tr("\u041A\u043D\u043E\u043F\u043A\u0430 {0}", n));
+            }
+            const message = capturing ? tr(error2 || "\u041D\u0430\u0436\u043C\u0438 \u043A\u043D\u043E\u043F\u043A\u0443\u2026") + "  \xB7  Esc" : "";
+            show(note, !!message);
+            set(note, message);
+          }
+          if (expanded) {
+            const x = Math.round(50 * s.steer);
+            test[0].style.left = 50 + Math.min(x, 0) + "%";
+            test[0].style.width = Math.abs(x) + "%";
+            test[1].style.width = Math.round(s.gas * 100) + "%";
+            test[2].style.width = Math.round(s.brake * 100) + "%";
+            for (const b of bindUI) b.classList.toggle("pressed", !!(active && !capturing && pad.buttons[cfg[b.value]]?.pressed));
+          }
+        }
+        const input = makePadInput(cfg, refresh2);
+        function change() {
+          save();
+          input.reset();
+          lastState = deviceKey = "";
+          input.read();
+        }
+        function labels() {
+          for (const n of controls.querySelectorAll("[data-pad-label]")) set(n, tr(n.dataset.padLabel));
+          for (const k in ranges) rangePaint(k);
+          if (state) refresh2(state, true);
+        }
+        for (const b of methodsUI) b.onclick = () => {
+          cfg.mode = b.value;
+          cfg.device = "";
+          change();
+        };
+        device.onchange = () => {
+          cfg.mode = "gamepad";
+          cfg.device = device.value;
+          change();
+          device.blur();
+        };
+        for (const b of bindUI) b.onclick = () => {
+          if (input.capturing === b.value) input.cancel();
+          else input.capture(b.value);
+          lastState = "";
+        };
+        get("padReset").onclick = () => {
+          Object.assign(cfg, defaults, { mode: cfg.mode, device: cfg.device });
+          change();
+          labels();
+        };
+        return { ...input, labels, get active() {
+          return input.active;
+        }, get capturing() {
+          return input.capturing;
+        } };
+      }, inputState = function() {
+        if (window.pioneer.open || driverDesk?.open) return { steer: 0, throttle: 0, brake: 0, handbrake: 0, assist: assisted };
+        let a = 0, gas = 0, brake = 0, hand = 0;
+        let gp;
+        if (desktopPad) {
+          const state = desktopPad.read();
+          if (state) return state;
+        } else try {
+          gp = Array.from(navigator.getGamepads?.() || []).find((p) => p && p.connected);
+        } catch {
+        }
+        if (gp) {
+          const b = (i) => gp.buttons[i]?.value || 0;
+          const press = (i) => b(i) > 0.5 && !gamepadLast[i];
+          if (press(9)) pause();
+          else if (press(3)) restartGrid();
+          else if (mode === "crash" && press(0)) restartGrid();
+          else if (press(1)) driverWipe();
+          gamepadLast = gp.buttons.map((bt) => bt.value > 0.5);
+          const v = gp.axes[0] || 0;
+          a = Math.sign(v) * sat((abs(v) - 0.092) / 0.908);
+          gas = b(7);
+          brake = b(6);
+          hand = b(5);
+          if (waitForTriggers) {
+            if (gas <= 0.05 && brake <= 0.05) waitForTriggers = false;
+            else gas = brake = 0;
+          }
+          if (mode === "ready" && (gas > 0.12 || brake > 0.12)) introGo();
+        }
+        const key = (a2, b) => +(keys.has(a2) || keys.has(b));
+        const k = key("KeyD", "ArrowRight") - key("KeyA", "ArrowLeft");
+        const held = key("KeyW", "ArrowUp");
+        const axes = touchLayout?.axes;
+        if (axes) {
+          if (touchLayout.steering) a = axes.Steer;
+          gas = max(gas, axes.Throttle);
+        }
+        if (readyGas && (held || key("KeyS", "ArrowDown") || gas > 0.05 || car.t > 1.55)) readyGas = false;
+        return { steer: k || a, digital: !!k || !gp && !touchLayout?.steering, throttle: max(gas, held, readyGas ? 0.88 : 0), brake: max(brake, key("KeyS", "ArrowDown")), handbrake: max(hand, +keys.has("Space")), assist: assisted };
+      }, refresh = function() {
+        const m = endless ? max(0, car.distance) : driveClamp(car.distance, 0, routeLength), vel = car.speed * 3.6;
+        get("kmh").textContent = Math.round(vel);
+        get("gear").textContent = car.gear < 0 ? "R" : car.gear;
+        if (revArc) updateDial();
+        get("elapsed").textContent = display(car.t);
+        get("meters").firstChild.nodeValue = endless ? formatDistance(m) : Math.floor(m) + " ";
+        get("fill").style.width = (endless ? m % 1e3 / 10 : 100 * m / routeLength) + "%";
+        let index, note;
+        if (endless) {
+          note = rally.note(m);
+          index = note[0];
+          get("rallyBest").textContent = practice ? tr("\u0422\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430 \xB7 \u0431\u0435\u0437 \u0440\u0435\u043A\u043E\u0440\u0434\u0430") : previousBest ? highWater >= previousBest + 1 ? tr("\u041D\u043E\u0432\u044B\u0439 \u0440\u0435\u043A\u043E\u0440\u0434") : tr("\u0420\u0435\u043A\u043E\u0440\u0434 {0}", formatDistance(previousBest)) : tr("\u0411\u0435\u0441\u043A\u043E\u043D\u0435\u0447\u043D\u043E\u0435 \u0440\u0430\u043B\u043B\u0438");
+        } else {
+          index = stages.findIndex((q) => m < q[1] - 4);
+          if (index < 0) index = stages.length - 1;
+          note = stages[index];
+        }
+        const [apex, exit, side, speed] = note;
+        if (index !== lastNote) {
+          get("turnIcon").setAttribute("d", side === 0 ? "M7 29V4m1 1q5-4 10 0t9 0v12q-4 4-9 0t-10 0Z" : speed > 60 ? "M9 29V24Q9 18 15 13L24 4M14 4H24V14" : "M6 28V18Q6 10 14 10H27M20 3L27 10L20 17");
+          get("turnIcon").style.transformOrigin = "center";
+          get("turnIcon").style.transform = side < 0 ? "scaleX(-1)" : "";
+          get("noteSpeed").textContent = side ? (phoneLayout ? "~ " : "\u2248 ") + unitText(speed, "\u043A\u043C/\u0447") : tr("\u0424\u0438\u043D\u0438\u0448");
+          lastNote = index;
+        }
+        get("noteDistance").textContent = m >= apex - 6 && side ? tr(side > 0 ? "\u0412\u043F\u0440\u0430\u0432\u043E" : "\u0412\u043B\u0435\u0432\u043E") : unitText(Math.ceil(max(0, apex - m)), "\u043C");
+        if (phoneLayout) get("noteSpeed").style.color = vel > speed + 5 && side ? "#ffab70" : "";
+        else get("note").classList.toggle("fast", !!side && vel > speed + 5);
+        let label = "", text = "";
+        if (car.gear < 0) {
+          label = "\u0417\u0430\u0434\u043D\u0438\u0439 \u0445\u043E\u0434";
+          text = handheld ? "\u0413\u0430\u0437 \xB7 \u0432\u043F\u0435\u0440\u0451\u0434" : "W \xB7 \u0432\u043F\u0435\u0440\u0451\u0434";
+        } else if (car.treeNote > 0) {
+          label = "\u0423\u0434\u0430\u0440 \u0432 \u0434\u0435\u0440\u0435\u0432\u043E";
+          text = handheld ? "\u0422\u043E\u0440\u043C\u043E\u0437 \xB7 \u0437\u0430\u0434\u043D\u0438\u0439 \u0445\u043E\u0434" : "S \xB7 \u0437\u0430\u0434\u043D\u0438\u0439 \u0445\u043E\u0434";
+        } else if (car.slide > 0.19) {
+          label = "\u0417\u0430\u043D\u043E\u0441";
+          text = Math.round(abs(car.beta) * 180 / PI) + "\xB0  \xB7  " + unitText(car.slideRange.toFixed(1), "\u043C");
+        } else if (car.hand > 0.2) {
+          label = "\u0420\u0443\u0447\u043D\u0438\u043A";
+        } else if (vel < 2 && !keys.has("KeyW") && !(touchLayout?.axes.Throttle > 0.05) && car.t > 1.5) {
+          text = handheld ? "\u0423\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0439 \u0433\u0430\u0437" : "W \xB7 \u0433\u0430\u0437";
+        } else if (practice) {
+          label = "\u0422\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430";
+        } else if (!assisted) {
+          label = "\u0411\u0435\u0437 \u043F\u043E\u043C\u043E\u0449\u0438";
+        }
+        get("stateLabel").textContent = tr(label);
+        get("stateText").textContent = tr(text);
+      }, driveTick = function(input) {
+        if (endless) streamAround(car.s);
+        const recovering = car.recoverableHit;
+        const recycled = tracker.shift();
+        stepCar(car, input, stepSize);
+        updSnow.step(car);
+        updateCar.step(car, stepSize);
+        advanceGlass(car, stepSize);
+        roadside.step(car, stepSize);
+        ensureChevrons?.step?.(car, stepSize);
+        put(recycled, car);
+        if (recovering && !car.crashing) {
+          userYaw = lookUp = userRoll = 0;
+          nextRear = null;
+          for (const sample of tracker) put(sample, car);
+          tracker.push(recycled);
+          return;
+        }
+        const prevKmh = tracker[2].lensKmh;
+        recycled.lensKmh = driveClamp(recycled.lensKmh, prevKmh - 65 * stepSize, prevKmh + 65 * stepSize);
+        tracker.push(recycled);
+      }, stepSimulation = function(input) {
+        const struck = car.crashing, opening = car.wakeAge < 1.32;
+        if (mode === "run") movie.step(input);
+        driveTick(input);
+        if (!endless && mode === "run" && !practice) rankedRun?.checkpoint(car.distance, car.t, input);
+        if (endless && mode === "run" && !practice) {
+          highWater = max(highWater, car.distance);
+          saveDistance();
+        }
+        if (car.crashing && !struck) {
+          get("hud").hidden = true;
+          get("toast").hidden = true;
+          drag = null;
+          if (car.recoverableHit) {
+            readyGas = false;
+            closeDriveHints();
+          }
+          document.body.classList.add("impact");
+        }
+        if (opening && car.wakeAge >= 1.32) {
+          document.body.classList.remove("impact");
+          get("hud").hidden = mode !== "run";
+          readyGas = false;
+          lastNote = -1;
+          if (mode === "run" && showHUD) refresh();
+        }
+        if (mode === "run" && car.crashed && !car.recoverableHit && car.crashAge >= 1.08) {
+          crash();
+          return;
+        }
+        if (!endless && car.distance >= routeLength && !car.crashing) finish();
+      }, rearDue = function(now) {
+        const hits = poleImpacts.fallen + roadside.motion.fallen + (ensureChevrons?.motion.fallen ?? 0);
+        const first = nextRear === null || hits !== previousHits;
+        if (!first && now + (lightPhone ? 2.5 : 0.1) < nextRear) return false;
+        previousHits = hits;
+        nextRear = (first || now >= nextRear + rearPeriod ? now : nextRear) + rearPeriod;
+        return true;
+      }, draw = function(f, now = null, exporting = false) {
+        interpolate(current, tracker[2], tracker[3], f);
+        interpolate(older, tracker[0], tracker[1], f);
+        const full = exporting || mode === "mirrors";
+        const rear = full ? "full" : now === null || rearDue(now) ? "lite" : null;
+        drawDrive(current, older, rear, exporting);
+        poleImpacts.presented();
+        if (enteringRace && !exporting && mode === "run") {
+          enteringRace = false;
+          audioDrive.enterRace();
+          showPioneerHint();
+        }
+      }, animate = function(now) {
+        if (lifetime.signal.aborted) return;
+        if (movie.blocked) {
+          clockLast = now;
+          requestAnimationFrame(animate);
+          return;
+        }
+        const elapsed = driveClamp((now - clockLast) * 1e-3, 0, 0.083);
+        clockLast = now;
+        const input = inputState();
+        if (!drag && abs(userYaw) + abs(lookUp) > 1e-4 && mode !== "pause" && !tuning(mode) && mode !== "crash") {
+          userYaw *= exp(-5.2 * elapsed);
+          lookUp *= exp(-5.2 * elapsed);
+          dirty = true;
+        }
+        if (mode === "run") {
+          if (atGrid) {
+            if (input.throttle <= 0.05 && input.brake <= 0.05) {
+              if (dirty) {
+                draw(1);
+                if (showHUD) refresh();
+                dirty = false;
+              }
+              audioDrive.sync();
+              carry = 0;
+              requestAnimationFrame(animate);
+              return;
+            }
+            if (!practice && !exportingMovie) rankedRun = onlineBoard.start(endless ? "rally" : "sprint");
+            atGrid = false;
+            waitForTriggers = false;
+            frameDeadline = null;
+            frameStats.previous = null;
+          }
+          const paint = presentDue(now);
+          if (paint) trackFrames(now);
+          carry += elapsed;
+          while (carry >= stepSize && mode === "run") {
+            carry -= stepSize;
+            stepSimulation(input);
+          }
+          audioDrive.sync();
+          if (paint || mode !== "run") {
+            draw(mode === "run" ? sat(carry / stepSize) : 1, now);
+            if (showHUD && !car.crashing) refresh();
+            dirty = false;
+          }
+        } else if (mode === "crash") {
+          carry += elapsed;
+          if (carry >= 1 / 30 || dirty) {
+            while (carry >= stepSize) {
+              carry -= stepSize;
+              stepSimulation(input);
+            }
+            draw(sat(carry / stepSize));
+            dirty = false;
+          }
+        } else if (mode === "ready" || returnMode === "ready" && (mode === "pause" || mode === "audio")) {
+          if (mode === "ready" || dirty) titleFrame(now);
+        } else {
+          if (mode === "ready" && (input.steer || input.handbrake || abs(car.angle) > 1e-4 || abs(car.steerInput) > 1e-4 || car.hand > 1e-4 || car.hbPhase > 0 || car.gripMotion > 1e-3)) {
+            carry += elapsed;
+            while (carry >= stepSize) {
+              carry -= stepSize;
+              const old = tracker.shift();
+              stepCar(car, { ...input, throttle: 0, brake: 0 }, stepSize);
+              car.t = 0;
+              put(old, car);
+              tracker.push(old);
+            }
+            dirty = true;
+          }
+          if (dirty) {
+            draw(1);
+            dirty = false;
+          }
+        }
+        if (mode === "audio") audioDrive.sync();
+        requestAnimationFrame(animate);
+      }, takeSettings = function() {
+        return {
+          inscription: lastLantern ? { name: driverBook.name, language: langCode() } : null,
+          camera: { ...driverCamera },
+          speed: { ...speedLens },
+          mirrors: { ...mirrorSettings },
+          optics: bypass ? [0, 0, 0] : lensInputs.map((x) => +x.value),
+          audio: audioDrive.preset()
+        };
+      }, setView = function(p) {
+        Object.assign(driverCamera, p.camera);
+        Object.assign(speedLens, p.speed);
+        updateCar.setMirrors(p.mirrors.height, p.mirrors.size);
+        applyLens(p.optics);
+      }, takeSnapshot = function() {
+        const saved = structuredClone({ car, tracker, userYaw, lookUp, userRoll });
+        const resetParts = [glassSolver.checkpoint(), updSnow.checkpoint(), updateCar.checkpoint(), roadside.checkpoint(), poleImpacts.checkpoint()];
+        if (ensureChevrons?.checkpoint) resetParts.push(ensureChevrons.checkpoint());
+        if (lastLantern) resetParts.push(updateLanternWords.checkpoint());
+        return () => {
+          const copy = structuredClone(saved);
+          car = copy.car;
+          streamAround(car.s);
+          tracker.splice(0, tracker.length, ...copy.tracker);
+          userYaw = copy.userYaw;
+          lookUp = copy.lookUp;
+          userRoll = copy.userRoll;
+          for (const restore of resetParts) restore();
+        };
+      }, primeDrive = function() {
+        const target = renderer.getRenderTarget();
+        const preview = {}, prior = {}, samples = [];
+        put(preview, car);
+        put(prior, car);
+        try {
+          renderer.setRenderTarget(landscape);
+          renderer.compile(world, wc);
+          if (lastLantern) {
+            selectLanternCurve(true);
+            try {
+              renderer.compile(world, wc);
+            } finally {
+              selectLanternCurve(false);
+            }
+          }
+          renderer.setRenderTarget(cockpit);
+          renderer.compile(room, cam);
+          for (const mesh of [roadside.mesh, ensureChevrons?.mesh]) {
+            if (!mesh) continue;
+            const sample = new T.InstancedMesh(mesh.geometry, mesh.material, 1);
+            sample.setMatrixAt(0, new T.Matrix4().makeTranslation(car.x, car.roadY, 6 - car.s));
+            sample.frustumCulled = false;
+            samples.push(sample);
+            world.add(sample);
+          }
+          const water = u.bladeWater.value;
+          water.needsUpdate = true;
+          renderer.initTexture(water);
+          water.addUpdateRange(0, water.image.width * 4);
+          water.needsUpdate = true;
+          renderer.initTexture(water);
+          preview.angle = 0.47;
+          preview.t = 0.34;
+          preview.prime = true;
+          wipeNow(0);
+          drawDrive(preview, prior);
+        } finally {
+          for (const sample of samples) {
+            world.remove(sample);
+            sample.dispose();
+          }
+          renderer.setRenderTarget(target);
+          resetGlass();
+          updateCar.reset();
+        }
+      }, presentDue = function(now) {
+        if (!frameLimit) return true;
+        const gap = 1e3 / frameLimit;
+        if (frameDeadline != null && now + 0.7 < frameDeadline) return false;
+        frameDeadline = (frameDeadline == null || now >= frameDeadline + gap ? now : frameDeadline) + gap;
+        return true;
+      }, titleFrame = function(now) {
+        if (document.hidden) return;
+        if (lastShot !== null && now - lastShot < 1e3 / (phoneLayout ? 18 : 30) - 0.6 && !dirty) return;
+        const dt = lastShot == null ? 0 : driveClamp((now - lastShot) / 1e3, 0, 0.08);
+        lastShot = now;
+        shotClock += dt;
+        if (!shotLens) shotLens = createMenuGlass(T, renderer, canvas);
+        if (!shotCar) shotCar = newCar(18);
+        const st = shotCar;
+        const phase = shotClock % 90, dist = 18 + phase * 22.2;
+        st.distance = dist;
+        st.s = roadStation(dist);
+        streamAround(st.s);
+        st.x = roadX(st.s);
+        st.body = Math.atan(roadSlope(st.s));
+        st.u = st.speed = 22.2;
+        st.rpm = 3290;
+        st.gear = 3;
+        st.titleShot = { x: 0.17, y: 1.021, z: -0.627, pitch: 0.257, yaw: -0.52, roll: -0.045, focal: 14 };
+        if (!shotReady) waterClock = 0;
+        const waterTarget = shotReady ? waterClock + dt : 1.25;
+        while (waterClock < waterTarget - 1e-7) {
+          const h2 = Math.min(stepSize, waterTarget - waterClock);
+          st.t = waterClock += h2;
+          advanceGlass(st, h2);
+        }
+        st.t = waterClock;
+        roadAttitude(st);
+        const pose = { ...driverCamera };
+        try {
+          Object.assign(driverCamera, { focal: st.titleShot.focal, x: 0, y: 0, forward: 0, pitch: 0 });
+          drawDrive(st, st, "lite", false);
+          shotLens(shotClock, 1);
+        } finally {
+          Object.assign(driverCamera, pose);
+        }
+        if (phase < 1.2 || phase > 88.8 || canvas.style.opacity) {
+          const a = shotClock < 1.2 ? 1 : Math.min(1, phase / 1.2, (90 - phase) / 1.2);
+          canvas.style.opacity = a < 1 ? String(a) : "";
+        }
+        shotReady = true;
+        dirty = false;
+      }, leaveTitle = function() {
+        if (!shotReady) return;
+        canvas.style.opacity = "";
+        streamAround(car.s);
+        updateCar.reset();
+        updSnow.reset();
+        resetGlass();
+        shotReady = false;
+        lastShot = null;
+        nextRear = null;
+        dirty = true;
+      }, startRoute = function(wantEndless) {
+        if (mode !== "ready" || movie.blocked) return;
+        if (endless === wantEndless) {
+          introGo();
+          readyGas = false;
+          return;
+        }
+        const fragment2 = wantEndless ? "#rally=" + crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, "0").toUpperCase() : "#sprint";
+        const arm = get("movie").getAttribute("aria-pressed") === "true";
+        try {
+          history.replaceState(null, "", fragment2);
+        } catch {
+          location.hash = fragment2;
+        }
+        const next = { fragment: fragment2, record: arm, hud: showHUD };
+        window.isReady = false;
+        lifetime.abort();
+        clearTimeout(renderTimer);
+        clearTimeout(toastTimer);
+        audioDrive.dispose();
+        movie.dispose();
+        renderer.dispose();
+        renderer.forceContextLoss();
+        document.body.classList.remove("north", "home", "titleScene", "marathon", "drive", "clean", "impact");
+        for (const el of [...document.body.children]) if (el.localName !== "script" && el.id !== "pioneer-player") el.remove();
+        document.body.prepend(...initialDOM.map((el) => el.cloneNode(true)));
+        try {
+          mountDrive(next);
+        } catch (error2) {
+          console.error("Course change", error2);
+          location.reload();
+        }
+      }, desktopSize = function(apply) {
+        const actual = phoneLayout ? { width: phonePixels(desktopPercent), height: phonePixels(desktopPercent) * 9 / 16 } : desktopRenderSize(desktopPercent);
+        if (phoneLayout && lightPhone && actual.width === 1216 && !visibleFrame.x)
+          actual.height = Math.round(actual.height * (1 - visibleFrame.y - visibleFrame.top));
+        get("renderPx").textContent = actual.width + " \xD7 " + actual.height;
+        get("renderPercent").textContent = desktopPercent + "%";
+        get("renderScale").value = desktopPercent;
+        get("renderScale").style.setProperty("--level", (desktopPercent - 50) * 2 + "%");
+        if (apply && !exportingMovie) {
+          clearTimeout(renderTimer);
+          if (phoneLayout) sizeDrive(actual.width);
+          else resizeDesktopRender(desktopPercent);
+          nextRear = null;
+          dirty = true;
+        }
+      }, selectLimit = function(n) {
+        frameLimit = [30, 60].includes(n) ? n : 0;
+        frameDeadline = null;
+        for (const el of document.querySelectorAll("#fpsLimits button")) el.setAttribute("aria-pressed", String(+el.value === frameLimit));
+      }, hideQualityTip = function() {
+        if (!qualityTip) return;
+        qualityTip.remove();
+        qualityTip = null;
+        opts.removeAttribute("aria-describedby");
+      }, writeQualityTip = function() {
+        if (qualityTip) setTwoLines(qualityTip.querySelector("span"), "\u0415\u0441\u043B\u0438 \u0438\u0433\u0440\u0430 \u0442\u043E\u0440\u043C\u043E\u0437\u0438\u0442, \u0443\u043C\u0435\u043D\u044C\u0448\u0438\u0442\u0435 \u0432 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0430\u0445|\u043C\u0430\u0441\u0448\u0442\u0430\u0431 \u0440\u0435\u043D\u0434\u0435\u0440\u0430 \u0438 \u0443\u0440\u043E\u0432\u0435\u043D\u044C \u0441\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u044F.");
+      }, offerQualityTip = function() {
+        if (launch || phoneLayout || mode !== "ready" || opts.matches(":hover,:focus-visible")) return;
+        const hint = qualityTip = document.createElement("button");
+        hint.type = "button";
+        hint.id = "qualityHint";
+        hint.tabIndex = -1;
+        hint.innerHTML = '<i aria-hidden="true"></i><span></span>';
+        writeQualityTip();
+        opts.setAttribute("aria-describedby", hint.id);
+        hint.onclick = () => opts.click();
+        hint.onanimationend = (e) => {
+          if (e.target === hint) hideQualityTip();
+        };
+        opts.addEventListener("pointerenter", hideQualityTip, { signal: lifetime.signal, once: true });
+        opts.addEventListener("focus", hideQualityTip, { signal: lifetime.signal, once: true });
+        get("actions").append(hint);
+      }, syncDesktopMenu = function(m) {
+        languagePicker?.move(m);
+        if (m !== "ready") hideQualityTip();
+        const home = m === "ready", startView = home || returnMode === "ready" && (m === "pause" || m === "audio");
+        if (!startView) leaveTitle();
+        if (m !== "run") closeDriveHints();
+        frameDeadline = null;
+        document.body.classList.toggle("home", home);
+        document.body.classList.toggle("titleScene", startView);
+        opts.querySelector("span").textContent = tr(m === "run" ? "\u041F\u0430\u0443\u0437\u0430" : "\u041D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438");
+        opts.setAttribute("aria-label", opts.querySelector("span").textContent);
+        opts.title = home ? "" : opts.querySelector("span").textContent + " \xB7 Esc";
+        desktopPad?.cancel();
+        get("keySheet").hidden = true;
+        get("pauseMain").hidden = false;
+        if (m === "pause") {
+          const atLaunch = returnMode === "ready";
+          get("menuTitle").textContent = tr(returnMode === "run" ? "\u041F\u0430\u0443\u0437\u0430" : "\u041D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438");
+          get("resume").textContent = tr(returnMode === "run" ? "\u041F\u0440\u043E\u0434\u043E\u043B\u0436\u0438\u0442\u044C" : "\u041D\u0430\u0437\u0430\u0434");
+          get("repeat").hidden = atLaunch;
+          if (phoneLayout) get("resetRun").hidden = atLaunch || returnMode === "done";
+          get("movieTools").hidden = atLaunch;
+          get("pause").querySelector(".menu").scrollTop = 0;
+          desktopSize(false);
+        }
+      }, applyCabinAA = function(value, save = false) {
+        const samples = [0, 2, 4].includes(value) && value <= renderer.capabilities.maxSamples ? value : 0;
+        if (cockpit.samples !== samples) {
+          cockpit.dispose();
+          cockpit.samples = samples;
+          nextRear = null;
+          dirty = true;
+        }
+        for (const b of get("cabinAA").children) b.setAttribute("aria-pressed", String(+b.value === samples));
+        if (save) writePref("cabinAA", samples);
+      }, hidePioneerHint = function() {
+        clearTimeout(tipTimer);
+        if (radioTip) {
+          radioTip.remove();
+          radioTip = null;
+        }
+      }, showPioneerHint = function() {
+        hidePioneerHint();
+        if (!showHUD || mode !== "run") return;
+        const tip = radioTip = document.createElement("div"), lang = langCode(), words = radioHelp[lang] || radioHelp.en;
+        tip.id = "pioneerHint";
+        tip.dir = lang === "ar" ? "rtl" : "ltr";
+        const mark2 = document.createElement("strong");
+        mark2.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none" aria-hidden="true"><path d="M2 7v3m4-7v10m4-8v6m4-4v2"/></svg>';
+        tip.append(mark2);
+        if (phoneLayout) {
+          tip.className = "pioneerTouch";
+          tip.append(document.createTextNode(words[5]));
+        } else {
+          mark2.append("Pioneer");
+          const strip = document.createElement("div");
+          for (const [i, key] of (lang === "ru" ? ["O / \u0429", "K / \u041B", "[ ]", "I / \u0428", "M / \u042C"] : ["O", "K", "[ ]", "I", "M"]).entries()) {
+            const row = document.createElement("span"), cap = document.createElement("kbd");
+            cap.dir = "ltr";
+            cap.textContent = key;
+            row.append(cap, document.createTextNode(words[i]));
+            strip.append(row);
+          }
+          tip.append(strip);
+        }
+        get("hud").append(tip);
+        tipTimer = setTimeout(hidePioneerHint, 5e3);
+      }, renderRallyInvite = function() {
+        if (!musicHint || introVariant < 0) return;
+        const lines = tr(rallyInvites[introVariant]).split("|").map((text) => {
+          const line = document.createElement("span");
+          line.className = "shareLine";
+          line.textContent = text;
+          return line;
+        });
+        const signature = document.createElement("span");
+        signature.className = "signature";
+        const handle = document.createElement("bdi");
+        handle.dir = "ltr";
+        handle.textContent = "@" + get("authorProfile").querySelector("span").textContent;
+        if (introVariant === 0) {
+          const [before, after] = tr("\u041E\u0442\u043C\u0435\u0447\u0430\u0439\u0442\u0435 {0}").split("{0}");
+          signature.append(before, handle, after);
+        } else signature.append(handle);
+        musicHint.replaceChildren(...lines, signature);
+      }, closeDriveHints = function() {
+        hidePioneerHint();
+        if (hudHint) hudHint.hidden = true;
+        if (musicHint) musicHint.hidden = true;
+      }, dressInstruments = function() {
+        const emblem = get(endless ? "chooseRally" : "chooseSprint").querySelector("svg").cloneNode(true);
+        emblem.id = "routeMark";
+        get("distance").querySelector(".row").prepend(emblem);
+        get("distance").setAttribute("aria-label", endless ? "\u0411\u0435\u0441\u043A\u043E\u043D\u0435\u0447\u043D\u043E\u0435 \u0440\u0430\u043B\u043B\u0438" : "\u0421\u043F\u0440\u0438\u043D\u0442");
+        const dial = get("gear").parentElement;
+        dial.id = "gearDial";
+        get("speedo").append(dial.querySelector("small"));
+        dial.insertAdjacentHTML("afterbegin", `<svg viewBox="0 0 48 48" aria-hidden="true">
+   <path d="M10 40 A21.26 21.26 0 1 1 38 40"/>
+   <path id="revArc" d="M10 40 A21.26 21.26 0 1 1 38 40" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
+ </svg>`);
+        revArc = get("revArc");
+        get("hud").insertAdjacentHTML("beforeend", '<div id="hudHint" hidden><kbd>H</kbd> \u0423\u0431\u0440\u0430\u0442\u044C \u0438\u043D\u0442\u0435\u0440\u0444\u0435\u0439\u0441</div>');
+        if (endless) {
+          musicHint = document.createElement("div");
+          musicHint.id = "musicHint";
+          musicHint.hidden = true;
+          musicHint.onanimationend = () => {
+            musicHint.hidden = true;
+          };
+          get("hud").append(musicHint);
+        }
+        hudHint = get("hudHint");
+        hudHint.onanimationend = () => {
+          hudHint.hidden = true;
+        };
+        get("hidehud").setAttribute("aria-keyshortcuts", "H");
+      }, updateDial = function() {
+        const fraction = Math.round(Math.min(1, Math.max(0, car.rpm / 6750)) * 100);
+        if (fraction === revStep) return;
+        revStep = fraction;
+        revArc.setAttribute("stroke-dashoffset", 100 - fraction);
+      }, setupDesktop = function() {
+        document.body.classList.add("north");
+        get("hidehud").setAttribute("aria-pressed", String(showHUD));
+        const menu = get("pause").querySelector(".menu");
+        const old = document.createElement("div");
+        old.hidden = true;
+        old.append(...menu.childNodes);
+        document.body.append(old);
+        const title = get("intro").querySelector("h1"), choice = get("chooseMode");
+        title.textContent = "\u221234\xB0";
+        const symbol = (path) => `<svg viewBox="0 0 96 54" aria-hidden="true"><path d="${path}"/></svg>`;
+        get("chooseRally").innerHTML = symbol("M48 27C38.2 14.6 32 7 22.4 7a20 20 0 1 0 0 40C32 47 38.2 39.4 48 27S64 7 73.6 7a20 20 0 1 1 0 40C64 47 57.8 39.4 48 27Z") + "<span>\u0411\u0435\u0441\u043A\u043E\u043D\u0435\u0447\u043D\u043E\u0435 \u0440\u0430\u043B\u043B\u0438</span>";
+        get("chooseSprint").innerHTML = symbol("M22 7 42 27 22 47 M42 7 62 27 42 47 M62 7 82 27 62 47") + "<span>\u0421\u043F\u0440\u0438\u043D\u0442</span>";
+        dressInstruments();
+        for (const b of choice.children) b.removeAttribute("aria-pressed");
+        old.append(...get("intro").childNodes);
+        get("intro").append(title, choice);
+        get("intro").after(get("actions"));
+        menu.innerHTML = `<div id="pauseMain">
+  <header class="menuHead"><div id="menuHeading"></div><button id="leavePanel" class="dismiss" aria-label="\u0417\u0430\u043A\u0440\u044B\u0442\u044C" title="\u0417\u0430\u043A\u0440\u044B\u0442\u044C \xB7 Esc"><svg viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></svg></button></header>
+  <div id="quality">
+   <div class="scaleHead"><label for="renderScale">\u041C\u0430\u0441\u0448\u0442\u0430\u0431 \u0440\u0435\u043D\u0434\u0435\u0440\u0430</label><span id="renderPx"></span><output id="renderPercent" for="renderScale"></output></div>
+   <input id="renderScale" type="range" min="50" max="100" step="1" value="${desktopPercent}" aria-describedby="renderPx">
+   <div class="limitRow"><span id="fpsLabel">\u041B\u0438\u043C\u0438\u0442 FPS</span><div role="group" id="fpsLimits" aria-labelledby="fpsLabel">
+    <button value="30">30</button><button value="60">60</button><button value="0">\u0411\u0435\u0437 \u043B\u0438\u043C\u0438\u0442\u0430</button>
+   </div></div>
+   <div class="limitRow"><span id="aaLabel">\u0421\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435 \u0441\u0430\u043B\u043E\u043D\u0430</span><div role="group" id="cabinAA" aria-labelledby="aaLabel">
+    <button value="0">\u0412\u044B\u043A\u043B.</button><button value="2">2\xD7</button><button value="4">4\xD7</button>
+   </div></div>
+  </div>
+  <nav id="preferences" aria-label="\u041D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0437\u0430\u0435\u0437\u0434\u0430"><button id="openControls" aria-controls="keySheet">\u0423\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435</button></nav>
+  <div id="viewOptions"><button id="enterScreen">\u041D\u0430 \u0432\u0435\u0441\u044C \u044D\u043A\u0440\u0430\u043D</button></div>
+  <div id="runActions"></div>
+ </div>
+ <div id="keySheet" hidden><header class="menuHead"><h2>\u0423\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435</h2><button class="dismiss" id="backControls" aria-label="\u041D\u0430\u0437\u0430\u0434" title="\u041D\u0430\u0437\u0430\u0434 \xB7 Esc"><svg viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></svg></button></header><dl></dl></div>`;
+        get("menuHeading").append(get("menuTitle"));
+        get("runActions").append(get("resume"), get("repeat"));
+        get("repeat").textContent = "\u041C\u0435\u043D\u044E";
+        get("repeat").title = "\u0412\u0435\u0440\u043D\u0443\u0442\u044C\u0441\u044F \u043A \u0432\u044B\u0431\u043E\u0440\u0443 \u0437\u0430\u0435\u0437\u0434\u0430";
+        get("viewOptions").prepend(get("hidehud"));
+        get("viewOptions").after(get("movieTools"));
+        const icons = ["M2 5h20v14H2zM5 9h1m3 0h1m3 0h1m3 0h1M5 12h1m3 0h1m3 0h1m3 0h1M8 15h8", "M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4", "M3 7h3l2-3h8l2 3h3v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0"];
+        for (const [i, id] of ["openControls", "openAudio", "openSeat"].entries()) {
+          const b = get(id);
+          const name = ["\u0423\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435", "\u0417\u0432\u0443\u043A", "\u041F\u043E\u0441\u0430\u0434\u043A\u0430 \u0438 \u043E\u0431\u044A\u0435\u043A\u0442\u0438\u0432"][i];
+          b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[i]}"/></svg><span>${name}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
+          get("preferences").append(b);
+        }
+        for (const [name, keys2] of [["\u0413\u0430\u0437 \u0438 \u0442\u043E\u0440\u043C\u043E\u0437", "W   S   /   \u2191   \u2193"], ["\u0420\u0443\u043B\u044C", "A   D   /   \u2190   \u2192"], ["\u0420\u0443\u0447\u043D\u0438\u043A", "\u041F\u0440\u043E\u0431\u0435\u043B"], ["\u041E\u0431\u0437\u043E\u0440", "\u041F\u043E\u0442\u044F\u043D\u0443\u0442\u044C \u043C\u044B\u0448\u044C\u044E"], ["\u0414\u0432\u043E\u0440\u043D\u0438\u043A\u0438", "E"], ["\u0417\u0430\u043F\u0438\u0441\u044C \u0437\u0430\u0435\u0437\u0434\u0430", "V"], ["\u0417\u0432\u0443\u043A", "M"], ["\u0418\u043D\u0442\u0435\u0440\u0444\u0435\u0439\u0441", "H"], ["\u041D\u0430 \u0432\u0435\u0441\u044C \u044D\u043A\u0440\u0430\u043D", "F"], ["\u041F\u0430\u0443\u0437\u0430", "Esc   /   P"], ["\u041D\u0430 \u0441\u0442\u0430\u0440\u0442", "R"]]) {
+          const label = document.createElement("dt"), value = document.createElement("dd");
+          label.textContent = name;
+          value.textContent = keys2;
+          get("keySheet").querySelector("dl").append(label, value);
+        }
+        const controls = (show) => {
+          if (!show) desktopPad?.cancel();
+          get("keySheet").hidden = !show;
+          get("pauseMain").hidden = show;
+          menu.scrollTop = 0;
+          get(show ? "backControls" : "openControls").focus({ preventScroll: true });
+        };
+        click("openControls", () => controls(true));
+        click("backControls", () => controls(false));
+        click("leavePanel", pause);
+        click("enterScreen", screenSize);
+        const topFull = get("full"), caption = document.createElement("span");
+        topFull.append(caption);
+        const fullscreen = () => {
+          const expanded = document.documentElement.hasAttribute("data-native-fullscreen") || !!(document.fullscreenElement || document.webkitFullscreenElement);
+          const needGuide = handheld && !expanded && !fullscreenAPI();
+          const name = tr(expanded ? "\u0412\u044B\u0439\u0442\u0438 \u0438\u0437 \u043F\u043E\u043B\u043D\u043E\u0433\u043E \u044D\u043A\u0440\u0430\u043D\u0430" : "\u041D\u0430 \u0432\u0435\u0441\u044C \u044D\u043A\u0440\u0430\u043D");
+          topFull.hidden = get("enterScreen").hidden = appMode();
+          get("enterScreen").textContent = expanded ? tr("\u0412 \u043E\u043A\u043D\u0435") : name;
+          caption.textContent = expanded ? tr("\u0412 \u043E\u043A\u043D\u043E") : name;
+          topFull.title = phoneLayout ? name : name + " \xB7 L";
+          topFull.setAttribute("aria-label", name);
+          for (const button of [topFull, get("enterScreen")]) {
+            if (needGuide) {
+              button.setAttribute("aria-haspopup", "dialog");
+              button.setAttribute("aria-controls", "screenHelp");
+              button.removeAttribute("aria-pressed");
+            } else {
+              button.removeAttribute("aria-haspopup");
+              button.removeAttribute("aria-controls");
+              button.setAttribute("aria-pressed", String(expanded));
+            }
+          }
+          topFull.querySelector("path").setAttribute("d", expanded ? "M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5" : "M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5");
+        };
+        fullscreen();
+        watchWindow("gamefullscreenchange", fullscreen);
+        watchWindow("pageshow", fullscreen);
+        watchDocument("fullscreenchange", fullscreen);
+        watchDocument("webkitfullscreenchange", fullscreen);
+        const gl = renderer.getContext();
+        const counts = (fmt) => Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER, fmt, gl.SAMPLES) || []);
+        const color = counts(gl.RGBA16F), depth = counts(gl.DEPTH_COMPONENT24);
+        const maxAA = Math.min(renderer.capabilities.maxSamples, Math.max(0, ...color), Math.max(0, ...depth));
+        for (const b of get("cabinAA").children) {
+          if (+b.value > maxAA) {
+            b.disabled = true;
+            b.title = "\u041D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u043D\u043E \u043D\u0430 \u044D\u0442\u043E\u0439 \u0432\u0438\u0434\u0435\u043E\u043A\u0430\u0440\u0442\u0435";
+          }
+          b.onclick = () => applyCabinAA(+b.value, true);
+        }
+        const preferred = +readPref("cabinAA", 0);
+        applyCabinAA(preferred <= maxAA ? preferred : maxAA >= 2 ? 2 : 0);
+        selectLimit(+readPref("limit", 0));
+        for (const b of get("fpsLimits").children) b.onclick = () => {
+          selectLimit(+b.value);
+          writePref("limit", frameLimit);
+        };
+        const scale = get("renderScale");
+        scale.oninput = () => {
+          desktopPercent = +scale.value;
+          desktopSize(false);
+          clearTimeout(renderTimer);
+          renderTimer = setTimeout(() => desktopSize(true), 130);
+        };
+        scale.onchange = () => {
+          writePref("percent", desktopPercent);
+          desktopSize(true);
+        };
+        if (phoneLayout) {
+          const wipe = get("wipe");
+          wipe.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7Q12 2 22 7l-3.5 10Q12 15 5.5 17ZM12 20l5-11"/></svg>';
+          get("actions").prepend(wipe);
+          const reset = document.createElement("button");
+          reset.id = "resetRun";
+          reset.textContent = "\u041D\u0430 \u0441\u0442\u0430\u0440\u0442";
+          get("runActions").insertBefore(reset, get("repeat"));
+          reset.onclick = restartGrid;
+          const page = get("keySheet");
+          page.querySelector("h2").textContent = "\u0421\u0435\u043D\u0441\u043E\u0440\u043D\u043E\u0435 \u0443\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435";
+          page.querySelector("dl").replaceChildren();
+          for (const [name, note] of [["\u0420\u0443\u043B\u044C", "\u041A\u043D\u043E\u043F\u043A\u0438 \u0441\u043E \u0441\u0442\u0440\u0435\u043B\u043A\u0430\u043C\u0438"], ["\u0413\u0430\u0437 \u0438 \u0442\u043E\u0440\u043C\u043E\u0437", "\u041A\u043D\u043E\u043F\u043A\u0438 \u043F\u0435\u0434\u0430\u043B\u0435\u0439"], ["\u0422\u043E\u0440\u043C\u043E\u0437", "\u0423\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0439 \u0434\u043B\u044F \u0437\u0430\u0434\u043D\u0435\u0433\u043E \u0445\u043E\u0434\u0430"], ["\u041E\u0431\u0437\u043E\u0440", "\u0412\u0435\u0434\u0438 \u043F\u0430\u043B\u044C\u0446\u0435\u043C \u043F\u043E \u0441\u0442\u0435\u043A\u043B\u0443"], ["\u0414\u0432\u043E\u0440\u043D\u0438\u043A\u0438", "\u041D\u0430\u0436\u043C\u0438 \u043D\u0430 \u0437\u043D\u0430\u0447\u043E\u043A \u0449\u0451\u0442\u043E\u043A"]]) {
+            const dt = document.createElement("dt"), dd = document.createElement("dd");
+            dt.textContent = name;
+            dd.textContent = note;
+            page.querySelector("dl").append(dt, dd);
+          }
+          const assist = get("assist");
+          assist.textContent = "\u041F\u043E\u043C\u043E\u0449\u044C \u0432 \u0443\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0438";
+          page.append(assist);
+          get("openControls").querySelector("svg").innerHTML = '<path d="M7 2h10v20H7ZM11 19h2"/>';
+          for (const [key, icon] of [["KeyW", "M7 16l5-6 5 6M7 10l5-6 5 6"], ["KeyS", "M7 8l5 6 5-6M6 18h12"], ["Space", "M7 5c-5 3-5 11 0 14M17 5c5 3 5 11 0 14M10 16V8h2.5a2.5 2.5 0 0 1 0 5H10"]]) {
+            const b = document.querySelector("#touch [data-key=" + key + "]");
+            b.setAttribute("aria-label", b.textContent);
+            b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + icon + '"/></svg><span>' + b.textContent + "</span>";
+          }
+        }
+        if (phoneLayout) touchLayout = makeTouchLayout();
+        const bindLabels = bindDrivingText();
+        if (!phoneLayout) desktopPad = makeDesktopPad();
+        driverDesk = buildDriverMenu({
+          get,
+          baseKey: recordKey,
+          formatDistance,
+          display,
+          openPage() {
+            clearKeys();
+            hideQualityTip();
+            drag = null;
+          },
+          closePage(first) {
+            clearKeys();
+            personal();
+            waitForTriggers = true;
+            if (first) offerQualityTip();
+          }
+        });
+        function translateMenu() {
+          bindLabels();
+          driverDesk.labels();
+          if (phoneLayout) {
+            get("wipe").setAttribute("aria-label", tr("\u0412\u0437\u043C\u0430\u0445 \u0449\u0451\u0442\u043E\u043A"));
+            get("wipe").title = tr("\u0412\u0437\u043C\u0430\u0445 \u0449\u0451\u0442\u043E\u043A");
+          }
+          touchLayout?.labels();
+          desktopPad?.labels();
+          renderRallyInvite();
+          writeQualityTip();
+          if (!endless) get("meters").querySelector("span").textContent = "/ " + unitText(routeLength, "\u043C");
+          get("moviePanel").querySelector(".tag").textContent = "MP4   /   1920 \xD7 1080   /   " + tr("30 \u043A\u0430\u0434\u0440\u043E\u0432/\u0441");
+          get("moviePause").title = "MP4 \xB7 Full HD \xB7 " + tr("30 \u043A\u0430\u0434\u0440\u043E\u0432/\u0441") + " \xB7 " + tr("\u0421\u0442\u0435\u0440\u0435\u043E");
+          for (const renderRange of repaintRanges) renderRange();
+          showSpeedFields();
+          audioDrive.labels();
+          movie.modeChanged();
+          fullscreen();
+          if (!car) return;
+          const hadKeys = mode === "pause" && !get("keySheet").hidden;
+          syncDesktopMenu(mode);
+          if (hadKeys) controls(true);
+          if (mode === "pause") {
+            showFrames();
+            lastNote = -1;
+            if (returnMode === "run") refresh();
+            if (returnMode === "crash") paintCrash();
+            if (returnMode === "done") paintFinish();
+          }
+          dirty = true;
+        }
+        translateMenu();
+        languagePicker = languageMenu(lifetime.signal, translateMenu);
+        watchWindow("resize", () => {
+          desktopSize(false);
+          clearTimeout(renderTimer);
+          renderTimer = setTimeout(() => desktopSize(true), 100);
+        });
+        desktopSize(true);
+      };
+      const get = (id) => document.getElementById(id), keys = /* @__PURE__ */ new Set(), canvas = renderer.domElement;
+      const graphicsSelect = get("resolution");
+      const opts = get("options"), panel = get("lensPanel"), seatPanel = get("seatPanel"), stepSize = 1 / 120;
+      const mirrorPanel = get("mirrorPanel");
+      const tuning = (m) => m === "audio" || m === "lens" || m === "seat" || m === "mirrors";
+      let mode = "ready", returnMode = "ready", car, clockLast = 0, carry = 0, mark = 0, practice = false, assisted = true, showHUD = launch?.hud ?? true;
+      const lifetime = new AbortController();
+      const watchWindow = (type, fn) => window.addEventListener(type, fn, { signal: lifetime.signal });
+      const watchDocument = (type, fn) => document.addEventListener(type, fn, { signal: lifetime.signal });
+      let rankedRun = null;
+      let atGrid = false, waitForTriggers = false;
+      const sprintMode = !endless;
+      let bypass = false, gamepadLast = [], drag = null, toastTimer, dirty = true, lastNote = -1, readyGas = false;
+      if (handheld) {
+        const viewport = get("stage");
+        const resized = () => {
+          updateFrameBounds(viewport);
+          syncGraphics();
+          dirty = true;
+        };
+        resized();
+        if (window.ResizeObserver) {
+          const observer = new ResizeObserver(resized);
+          observer.observe(viewport);
+          lifetime.signal.addEventListener("abort", () => observer.disconnect(), { once: true });
+        }
+        watchWindow("resize", resized);
+        const vv = window.visualViewport;
+        if (vv) {
+          const fitKeyboard = () => {
+            const style = document.documentElement.style;
+            style.setProperty("--phone-visual-height", vv.height + "px");
+            style.setProperty("--phone-visual-top", vv.offsetTop + "px");
+          };
+          fitKeyboard();
+          for (const event of ["resize", "scroll"]) vv.addEventListener(event, fitKeyboard, { signal: lifetime.signal });
+        }
+      }
+      let best = null, highWater = 0, previousBest = 0, lastSaved = 0, trainingIndex = 0;
+      let frameStats;
+      const ensureChevrons = endless && typeof installChevrons === "function" ? installChevrons() : null;
+      watchWindow("pagehide", () => saveDistance(true));
+      document.body.classList.toggle("marathon", endless);
+      get("chooseRally").setAttribute("aria-pressed", String(endless));
+      get("chooseSprint").setAttribute("aria-pressed", String(!endless));
+      get("copyCode").hidden = get("newRally").hidden = !endless;
+      get("rallyBest").hidden = !endless;
+      if (endless) {
+        get("straightHelp").hidden = get("straightKey").hidden = false;
+        get("eventHelp").hidden = get("fastHelp").hidden = false;
+        get("pauseMode").textContent = "\u0411\u0435\u0441\u043A\u043E\u043D\u0435\u0447\u043D\u043E\u0435 \u0440\u0430\u043B\u043B\u0438  /  " + rallyCode;
+        get("seedLabel").textContent = "\u0422\u0440\u0430\u0441\u0441\u0430 " + rallyCode;
+        get("mapCaption").textContent = "\u041F\u0435\u0440\u0432\u044B\u0435 1,5 \u043A\u043C";
+        get("gladePractice").title = "J \xB7 \u041A \u043F\u0440\u044F\u043C\u043E\u0439 \u0441 54 \u043A\u043C/\u0447. Shift + J \xB7 \u0420\u0430\u0437\u0433\u043E\u043D \u0441\u043E 110 \u043A\u043C/\u0447";
+        get("gladePractice").innerHTML = "<kbd>J</kbd> \u041A \u043F\u0440\u044F\u043C\u043E\u0439";
+        get("gladePractice").setAttribute("aria-keyshortcuts", "J Shift+J");
+        get("meters").replaceChildren(document.createTextNode("0 \u043C"));
+        get("line").title = "\u0414\u043E \u0441\u043B\u0435\u0434\u0443\u044E\u0449\u0435\u0433\u043E \u043A\u0438\u043B\u043E\u043C\u0435\u0442\u0440\u0430";
+      }
+      const audioDrive = inCarAudio(() => ({ mode, car }), flash);
+      let enteringRace = false;
+      const raceLabel = () => unitText(routeLength / 1e3, "\u043A\u043C");
+      const recordKey = (distance = endless) => (distance ? "sever.rally.distance." : "sever" + routeLength + ".time.") + Number(assisted);
+      const stages = endless ? [] : [...bendNotes, [routeLength, routeLength, 0, 0, bendNotes.at(-1)[4]]];
+      const tracker = [{}, {}, {}, {}], current = {}, older = {};
+      const motionKeys = ["roadY", "roadPitch", "roadRoll", "poleAge", "polePower", "poleSide", "crashAge", "wakeAge", "crashSpeed", "crashSide", "x", "s", "body", "t", "ht", "headX", "headZ", "seatBack", "headLean", "strikeSide", "strikeUp", "strikeRoll", "strikePitch", "hitHeading", "rough", "distance", "speed", "bodyPitch", "bodyRoll", "roll", "look", "impact", "angle", "gripMotion", "hbReach", "hbLift", "leftGrip", "leftHold", "u", "v", "rpm", "sprayL", "sprayR", "beta", "yawRate", "ax", "az"];
+      const put = (o, c) => {
+        for (const k of motionKeys) o[k] = c[k];
+        o.recoverableHit = c.recoverableHit;
+        o.lensKmh = c.speed * 3.6;
+        o.gear = c.gear;
+        o.shift = c.shift;
+        o.fromGear = c.fromGear;
+        o.nextGear = c.nextGear;
+      };
+      let finishedWithRecord = false;
+      const iosGame = handheld && (/iPad|iPhone|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel");
+      const fullscreenAPI = () => !!(document.fullscreenEnabled !== false && document.documentElement.requestFullscreen || document.webkitFullscreenEnabled !== false && document.documentElement.webkitRequestFullscreen);
+      const appMode = () => handheld && document.documentElement.classList.contains("standalone");
+      const copyGame = get("copyGame");
+      copyGame.onclick = async () => {
+        const link = location.href;
+        try {
+          await navigator.clipboard.writeText(link);
+          copyGame.textContent = tr("\u0421\u0441\u044B\u043B\u043A\u0430 \u0441\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u043D\u0430");
+        } catch {
+          window.prompt(tr("\u0421\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u0441\u0441\u044B\u043B\u043A\u0443"), link);
+        }
+      };
+      watchDocument("webkitfullscreenerror", screenFallback);
+      async function screenSize() {
+        if (window.toggleGameFullscreen) {
+          window.toggleGameFullscreen();
+          return;
+        }
+        const root = document.documentElement;
+        if (document.fullscreenElement || document.webkitFullscreenElement) {
+          try {
+            await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+          } catch {
+            flash(tr("\u041F\u043E\u043B\u043D\u044B\u0439 \u044D\u043A\u0440\u0430\u043D \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u0435\u043D \u0432 \u044D\u0442\u043E\u043C \u043E\u043A\u043D\u0435"));
+          }
+          return;
+        }
+        try {
+          if (document.fullscreenEnabled !== false && root.requestFullscreen) await root.requestFullscreen();
+          else if (document.webkitFullscreenEnabled !== false && root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
+          else {
+            screenFallback();
+            return;
+          }
+          if (handheld && !document.fullscreenElement && !document.webkitFullscreenElement) {
+            setTimeout(() => {
+              if (!document.hidden && !document.fullscreenElement && !document.webkitFullscreenElement && !appMode()) screenFallback();
+            }, 900);
+          }
+        } catch {
+          screenFallback();
+        }
+      }
+      const click = (id, fn) => get(id).onclick = (e) => {
+        e.currentTarget.blur();
+        fn();
+      };
+      click("options", pause);
+      click("full", screenSize);
+      syncGraphics();
+      graphicsSelect.onchange = () => {
+        const chosen = graphicsSelect.value;
+        if (mode !== "ready" || movie.blocked || !Object.hasOwn(displayModes, chosen)) {
+          syncGraphics();
+          return;
+        }
+        displayMode = chosen;
+        try {
+          localStorage.setItem(graphicsKey, chosen);
+        } catch {
+        }
+        syncGraphics();
+        nextRear = null;
+        sizeDrive(displayModes[displayMode].width);
+        dirty = true;
+      };
+      click("resume", pause);
+      for (const id of ["repeat", "finishMenu", "crashMenu"]) click(id, () => restart());
+      for (const id of ["again", "crashStart"]) click(id, restartGrid);
+      click("assist", toggleAssist);
+      click("hidehud", selectHUD);
+      click("wipe", driverWipe);
+      const goGlade = () => {
+        if (!sprintMode) restart(endless ? rally.practice() : 1060);
+      };
+      click("gladePractice", endless ? goStraight : goGlade);
+      click("chooseRally", () => startRoute(true));
+      click("chooseSprint", () => startRoute(false));
+      click("newRally", newCourse);
+      const hosted = /^https?:$/.test(location.protocol);
+      get("copyCode").title = hosted ? "\u0421\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u0441\u0441\u044B\u043B\u043A\u0443 \u043D\u0430 \u044D\u0442\u0443 \u0442\u0440\u0430\u0441\u0441\u0443" : "\u0421\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u043A\u043E\u0434 \u0442\u0440\u0430\u0441\u0441\u044B";
+      click("copyCode", async () => {
+        const value = hosted ? location.href : rallyCode;
+        try {
+          await navigator.clipboard.writeText(value);
+          flash(hosted ? "\u0421\u0441\u044B\u043B\u043A\u0430 \u043D\u0430 \u0442\u0440\u0430\u0441\u0441\u0443 \u0441\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u043D\u0430" : "\u041A\u043E\u0434 \u0442\u0440\u0430\u0441\u0441\u044B \u0441\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u043D");
+        } catch {
+          flash("\u041A\u043E\u0434 \u0442\u0440\u0430\u0441\u0441\u044B \xB7 " + rallyCode);
+        }
+      });
+      click("start", () => {
+        introGo();
+        readyGas = true;
+      });
+      const repaintRanges = [];
+      const resetLean = cameraRange("leanStrength", "lean"), resetImpact = cameraRange("impactStrength", "shake");
+      click("resetCamera", () => {
+        resetLean();
+        resetImpact();
+      });
+      const seatDefaults = [
+        cameraRange("focalLength", "focal", " \u043C\u043C"),
+        cameraRange("seatX", "x", " \u0441\u043C"),
+        cameraRange("seatY", "y", " \u0441\u043C"),
+        cameraRange("seatZ", "forward", " \u0441\u043C"),
+        cameraRange("seatPitch", "pitch", "\xB0")
+      ];
+      click("openAudio", () => {
+        setMode("audio");
+        audioDrive.show();
+      });
+      click("closeAudio", pause);
+      get("audioPanel").onpointerdown = (e) => {
+        if (e.target === get("audioPanel")) pause();
+      };
+      const speedStart = get("speedStart"), speedEnd = get("speedEnd"), speedFocal = get("speedFocal"), speedPreview = get("speedPreview");
+      const speedFields = [speedStart, speedEnd, speedFocal], speedStore = "sever2500.camera.";
+      const mmText = (n) => unitText(Number(n.toFixed(1)), "\u043C\u043C");
+      try {
+        speedLens.enabled = localStorage.getItem(speedStore + "speedEnabled") !== "0";
+        speedFocal.max = driverCamera.focal;
+        for (const field of speedFields) {
+          const initial = localStorage.getItem(speedStore + field.id);
+          if (initial !== null && initial.trim() && Number.isFinite(+initial) && +initial >= +field.min && +initial <= +field.max) field.value = initial;
+        }
+      } catch {
+      }
+      for (const field of [...speedFields, speedPreview]) {
+        field.title = "\u0414\u0432\u043E\u0439\u043D\u043E\u0439 \u0449\u0435\u043B\u0447\u043E\u043A \u0434\u043B\u044F \u0441\u0431\u0440\u043E\u0441\u0430";
+        field.oninput = () => showSpeedFields(field !== speedPreview, field);
+        field.ondblclick = () => {
+          field.value = field.defaultValue;
+          field.oninput();
+        };
+      }
+      for (const type of ["input", "dblclick"]) get("focalLength").addEventListener(type, () => showSpeedFields(true));
+      showSpeedFields();
+      click("seatTab", () => chooseSeatTab(false));
+      click("speedLensTab", () => chooseSeatTab(true));
+      click("speedLensEnabled", () => {
+        speedLens.enabled = !speedLens.enabled;
+        showSpeedFields(true);
+      });
+      click("openSeat", () => {
+        setMode("seat");
+        speedPreview.value = car.speed > 1 ? Math.round(car.speed * 3.6) : speedLens.end;
+        chooseSeatTab(false);
+        get("focalLength").focus({ preventScroll: true });
+      });
+      click("resetSeat", () => {
+        if (get("speedPane").hidden) {
+          for (const reset of seatDefaults) reset();
+          lens();
+        } else {
+          for (const field of speedFields) field.value = field.defaultValue;
+          speedLens.enabled = true;
+          speedPreview.value = speedEnd.value;
+        }
+        showSpeedFields(true);
+      });
+      click("closeSeat", pause);
+      const mirrorSettings = { height: 0, size: 100 };
+      const mirrorDefaults = [
+        cameraRange("mirrorHeight", "height", " \u0441\u043C", mirrorSettings),
+        cameraRange("mirrorSize", "size", "%", mirrorSettings)
+      ];
+      const mirrorViews = [["mirrorLeft", -1], ["mirrorRight", 1], ["mirrorDriver", 0]];
+      for (const [id, k] of mirrorViews) click(id, () => showMirror(k));
+      if (phoneLayout) click("openMirrors", () => {
+        setMode("mirrors");
+        showMirror(-1);
+        mirrorPanel.scrollTop = 0;
+        get("mirrorHeight").focus({ preventScroll: true });
+      });
+      click("resetMirrors", () => {
+        for (const reset of mirrorDefaults) reset();
+      });
+      click("closeMirrors", pause);
+      for (const v of lensInputs) {
+        v.value = v.defaultValue;
+        v.oninput = () => {
+          bypass = false;
+          lens();
+        };
+      }
+      click("optic", () => setMode("lens"));
+      click("closeLens", () => setMode("pause"));
+      click("compareLens", () => {
+        bypass = !bypass;
+        lens();
+      });
+      click("resetLens", () => {
+        lensInputs.forEach((v, i) => v.value = lensDefaults[i]);
+        bypass = false;
+        lens();
+      });
+      get("pause").onpointerdown = (e) => {
+        if (e.target === get("pause")) pause();
+      };
+      const drivingCodes = ["KeyW", "KeyS", "KeyA", "KeyD", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"];
+      watchWindow("keydown", (e) => {
+        if (e.target.id === "pioneer-player" && (e.code === "Enter" || e.code === "Space")) return;
+        if (get("screenHelp").open || get("touchEditor")?.open) return;
+        if (driverDesk?.open) {
+          if (e.key === "Escape" && !e.isComposing && !e.repeat) {
+            e.preventDefault();
+            driverDesk.escape();
+          }
+          return;
+        }
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        const key = e.code;
+        if (movie.blocked) return;
+        if (desktopPad?.capturing) {
+          if (key === "Escape") desktopPad.cancel();
+          if (key !== "Tab") e.preventDefault();
+          return;
+        }
+        if (desktopPad && mode === "pause" && !get("keySheet").hidden && key !== "Escape" && key !== "KeyP") return;
+        if (key === "KeyL" && !phoneLayout && !e.shiftKey) {
+          if (e.isComposing || e.target.isContentEditable || e.target.matches?.("input:not([type=range]),textarea,select")) return;
+          e.preventDefault();
+          if (!e.repeat) screenSize();
+          return;
+        }
+        if (e.target.tagName === "SELECT") {
+          if (key.startsWith("Arrow") || ["Enter", "Space", "Escape", "Home", "End", "PageUp", "PageDown", "Tab"].includes(key)) return;
+          if (key === "KeyW") e.target.blur();
+        }
+        if (e.target.type === "range" && key.startsWith("Arrow")) return;
+        if (e.target.closest?.("#authorProfile") && (key === "Enter" || key === "Space")) {
+          if (key === "Space") {
+            e.preventDefault();
+            if (!e.repeat) get("authorProfile").click();
+          }
+          return;
+        }
+        if (e.target.tagName === "BUTTON" && (key === "Enter" || key === "Space")) return;
+        if (drivingCodes.includes(key) || key === "Escape" || key === "Enter") e.preventDefault();
+        if (e.repeat || desktopPad?.active && drivingCodes.includes(key)) return;
+        if (key === "KeyV" && !tuning(mode)) {
+          e.preventDefault();
+          movie.toggle();
+          return;
+        }
+        if (key === "KeyM") {
+          audioDrive.toggle();
+          return;
+        }
+        if (mode === "run" && drivingCodes.includes(key)) audioDrive.wake();
+        if (key === "Escape" || key === "KeyP") {
+          pause();
+          return;
+        }
+        if (mode === "audio") return;
+        if (key === "KeyF") {
+          screenSize();
+          return;
+        }
+        if (phoneLayout && key === "KeyB") {
+          bypass = !bypass;
+          lens();
+          movie.changed();
+          return;
+        }
+        if (key === "KeyG" && mode === "ready") {
+          goGlade();
+          return;
+        }
+        if (key === "KeyJ" && mode === "ready" && endless) {
+          goStraight(e.shiftKey);
+          return;
+        }
+        if (key === "KeyN" && endless) {
+          nextTraining();
+          return;
+        }
+        if (key === "KeyR") {
+          restartGrid();
+          return;
+        }
+        if (mode === "pause" || tuning(mode)) {
+          if (key === "Enter") pause();
+          return;
+        }
+        if (mode === "crash" || car.crashing) {
+          if (!car.recoverableHit && key === "Enter") restartGrid();
+          return;
+        }
+        if (key === "KeyH") {
+          selectHUD();
+          return;
+        }
+        if (key === "KeyE") {
+          driverWipe();
+          return;
+        }
+        if (key === "Enter") {
+          if (mode === "done") {
+            if (sprintMode) restartGrid();
+            else restart();
+          } else if (mode === "ready") {
+            introGo();
+            readyGas = !phoneLayout && !desktopPad?.active;
+          }
+          return;
+        }
+        if (!drivingCodes.includes(key)) return;
+        if (mode === "done") return;
+        if (["KeyW", "ArrowUp", "KeyS", "ArrowDown"].includes(key)) introGo();
+        keys.add(key);
+      });
+      watchWindow("keyup", (e) => keys.delete(e.code));
+      watchWindow("blur", unfocus);
+      watchDocument("visibilitychange", () => {
+        if (document.hidden) unfocus();
+        clockLast = performance.now();
+      });
+      canvas.onpointerdown = (e) => {
+        if (car.crashing || car.wakeAge < 0.62 || drag || e.pointerType === "touch" && !e.isPrimary) return;
+        if (tuning(mode)) {
+          pause();
+          return;
+        }
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: userYaw, pitch: lookUp };
+        canvas.setPointerCapture(e.pointerId);
+      };
+      canvas.onpointermove = (e) => {
+        if (!drag || drag.id !== e.pointerId) return;
+        userYaw = driveClamp(drag.yaw + (e.clientX - drag.x) * 1.78 / canvas.clientWidth, -0.8, 0.68);
+        lookUp = driveClamp(drag.pitch - (e.clientY - drag.y) * 1.16 / (outputRect ? canvas.clientWidth * 9 / 16 : canvas.clientHeight), -0.36, 0.235);
+        dirty = true;
+      };
+      canvas.onlostpointercapture = canvas.onpointercancel = canvas.onpointerup = (e) => {
+        if (drag?.id === e.pointerId) drag = null;
+      };
+      document.querySelectorAll("#touch button").forEach((b) => {
+        const code = b.dataset.key;
+        b.onpointerdown = (e) => {
+          if (mode !== "run") return;
+          e.preventDefault();
+          b.setPointerCapture(e.pointerId);
+          audioDrive.wake();
+          b.dataset.pointer = String(e.pointerId);
+          keys.add(code);
+          b.classList.add("down");
+        };
+        b.onlostpointercapture = b.onpointerup = b.onpointercancel = (e) => {
+          if (b.dataset.pointer !== String(e.pointerId)) return;
+          delete b.dataset.pointer;
+          keys.delete(code);
+          b.classList.remove("down");
+        };
+      });
+      const rearPeriod = 1e3 / 30;
+      let nextRear = null, previousHits = 0;
+      async function replayRide(tape, frames, progress, signal) {
+        const restore = takeSnapshot(), live = takeSettings(), width = canvas.width, height = canvas.height;
+        const samples = cockpit.samples;
+        function size(w2, h2, aa) {
+          if (cockpit.samples !== aa) {
+            cockpit.dispose();
+            cockpit.samples = aa;
+          }
+          sizeDrive(w2, h2);
+        }
+        let prior = null;
+        function next(index) {
+          const first = index * rideTicksPerFrame, end = Math.min(first + rideTicksPerFrame, tape.ticks.length);
+          const states = [];
+          for (let base = first; base < end; base += rideTicksPerBlock) {
+            for (let j = base; j < Math.min(base + rideTicksPerBlock, end); j++) {
+              const tick = tape.ticks[j];
+              if (prior !== tick.config) {
+                prior = tick.config;
+                setView(prior);
+                updateLanternWords.playback?.(prior.inscription);
+              }
+              userYaw = tick.yaw;
+              lookUp = tick.pitch;
+              userRoll = tick.roll;
+              if (tick.wipe) wipeNow(car.t);
+              driveTick(tick.input);
+            }
+            const sound = prior.audio;
+            const state = driveSoundState(car, sound.surface * 0.01, base === 0, Math.min(end - base, rideTicksPerBlock) / rideTickRate);
+            state.exhaust = sound.exhaust * 0.01;
+            state.mix = sound;
+            states.push(state);
+          }
+          window.pioneer.playback(tape.ticks[end - 1].radio);
+          draw(1, null, true);
+          return states;
+        }
+        try {
+          exportingMovie = true;
+          tape.start();
+          size(rideVideo.width, rideVideo.height, Math.min(4, renderer.capabilities.maxSamples));
+          return await encodeRide(canvas, frames, next, progress, signal, tape.ticks.length, tape.radio.cues);
+        } finally {
+          window.pioneer.playback(null);
+          updateLanternWords.playback?.(null);
+          restore();
+          setView(live);
+          exportingMovie = false;
+          if (phoneLayout) size(width, height, samples);
+          else {
+            if (cockpit.samples !== samples) {
+              cockpit.dispose();
+              cockpit.samples = samples;
+            }
+            desktopSize(true);
+          }
+          nextRear = null;
+          draw(1);
+          clockLast = performance.now();
+          frameStats.previous = null;
+          dirty = true;
+        }
+      }
+      const movie = rideRecorder({
+        get,
+        click,
+        mode: () => mode,
+        home: () => returnMode,
+        pause,
+        flash,
+        display,
+        settings: takeSettings,
+        checkpoint: takeSnapshot,
+        replay: replayRide
+      });
+      let shotCar = null, shotClock = 0, lastShot = null, shotLens = null, shotReady = false, renderTimer = 0, waterClock = 0;
+      let frameLimit = 0, frameDeadline = null, exportingMovie = false;
+      let qualityTip = null;
+      let languagePicker, driverDesk, desktopPad, touchLayout;
+      let hudHint = null, musicHint = null, revArc = null, revStep = -1;
+      const radioHelp = {
+        ru: ["\u041C\u0430\u0433\u043D\u0438\u0442\u043E\u043B\u0430", "\u041F\u0443\u0441\u043A / \u043F\u0430\u0443\u0437\u0430", "\u0422\u0440\u0435\u043A\u0438", "\u0414\u0435\u0440\u0436\u0430\u0442\u044C \u0434\u043B\u044F \u043F\u0440\u0438\u0431\u043B\u0438\u0436\u0435\u043D\u0438\u044F", "\u0412\u0435\u0441\u044C \u0437\u0432\u0443\u043A", "\u041F\u0430\u0443\u0437\u0430 \u2192 Pioneer \u2192 \u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u043C\u0443\u0437\u044B\u043A\u0443"],
+        en: ["Stereo", "Play / pause", "Tracks", "Hold to zoom", "Mute all", "Pause \u2192 Pioneer \u2192 Add music"],
+        de: ["Radio", "Start / Pause", "Titel", "Zum Zoomen halten", "Ton an / aus", "Pause \u2192 Pioneer \u2192 Musik hinzuf\xFCgen"],
+        fr: ["Autoradio", "Lecture / pause", "Pistes", "Maintenir pour zoomer", "Son g\xE9n\xE9ral", "Pause \u2192 Pioneer \u2192 Ajouter de la musique"],
+        es: ["Radio", "Reproducir / pausar", "Pistas", "Mant\xE9n para acercar", "Silenciar todo", "Pausa \u2192 Pioneer \u2192 A\xF1adir m\xFAsica"],
+        pt: ["R\xE1dio", "Tocar / pausar", "Faixas", "Segure para ampliar", "Silenciar tudo", "Pausa \u2192 Pioneer \u2192 Adicionar m\xFAsica"],
+        ar: ["\u0627\u0644\u0645\u0633\u062C\u0644", "\u062A\u0634\u063A\u064A\u0644 / \u0625\u064A\u0642\u0627\u0641 \u0645\u0624\u0642\u062A", "\u0627\u0644\u0645\u0642\u0627\u0637\u0639", "\u0627\u0636\u063A\u0637 \u0645\u0637\u0648\u0644\u064B\u0627 \u0644\u0644\u062A\u0642\u0631\u064A\u0628", "\u0643\u062A\u0645 \u0627\u0644\u0643\u0644", "\u0625\u064A\u0642\u0627\u0641 \u0645\u0624\u0642\u062A \u2190 Pioneer \u2190 \u0625\u0636\u0627\u0641\u0629 \u0645\u0648\u0633\u064A\u0642\u0649"],
+        ja: ["\u30AA\u30FC\u30C7\u30A3\u30AA", "\u518D\u751F / \u4E00\u6642\u505C\u6B62", "\u66F2\u306E\u5207\u66FF", "\u9577\u62BC\u3057\u3067\u62E1\u5927", "\u5168\u97F3\u58F0\u306E\u5207\u66FF", "\u30DD\u30FC\u30BA \u2192 Pioneer \u2192 \u97F3\u697D\u3092\u8FFD\u52A0"],
+        zh: ["\u8F66\u8F7D\u97F3\u54CD", "\u64AD\u653E / \u6682\u505C", "\u5207\u6B4C", "\u6309\u4F4F\u653E\u5927", "\u5168\u90E8\u9759\u97F3", "\u6682\u505C \u2192 Pioneer \u2192 \u6DFB\u52A0\u97F3\u4E50"]
+      };
+      let radioTip = null, tipTimer = null;
+      lifetime.signal.addEventListener("abort", hidePioneerHint, { once: true });
+      let introVariant = -1;
+      const rallyInvites = [
+        "\u0414\u043B\u044F \u043F\u043E\u043B\u043D\u043E\u0433\u043E \u043F\u043E\u0433\u0440\u0443\u0436\u0435\u043D\u0438\u044F \u0432\u043A\u043B\u044E\u0447\u0438\u0442\u0435 \u043C\u0443\u0437\u044B\u043A\u0443,|\u043F\u043E\u0434 \u043A\u043E\u0442\u043E\u0440\u0443\u044E \u0445\u043E\u0447\u0435\u0442\u0441\u044F \u0435\u0445\u0430\u0442\u044C \u0432\u0441\u044E \u043D\u043E\u0447\u044C.",
+        "\u0415\u0441\u043B\u0438 \u0432\u0434\u0440\u0443\u0433 \u0437\u0430\u0445\u043E\u0447\u0435\u0442\u0441\u044F \u0441\u0434\u0435\u043B\u0430\u0442\u044C \u043C\u0443\u0437\u044B\u043A\u0443 \u043F\u043E\u0433\u0440\u043E\u043C\u0447\u0435,|\u0441\u043D\u0438\u043C\u0438\u0442\u0435 \u044D\u0442\u043E\u0442 \u043C\u043E\u043C\u0435\u043D\u0442. \u041E\u0442\u043C\u0435\u0442\u044C\u0442\u0435 \u043C\u0435\u043D\u044F \u0432 \u0441\u0442\u043E\u0440\u0438\u0441 \u2014 \u044F \u0438\u043C \u043F\u043E\u0434\u0435\u043B\u044E\u0441\u044C.",
+        "\u0425\u043E\u0447\u0443 \u0441\u043E\u0431\u0440\u0430\u0442\u044C \u044D\u0442\u0443 \u043D\u043E\u0447\u044C \u0438\u0437 \u0432\u0430\u0448\u0438\u0445 \u043A\u043E\u0440\u043E\u0442\u043A\u0438\u0445 \u0432\u0438\u0434\u0435\u043E.|\u041E\u0442\u043C\u0435\u0442\u044C\u0442\u0435 \u043C\u0435\u043D\u044F \u0432 \u0441\u0442\u043E\u0440\u0438\u0441 \u2014 \u044F \u043F\u043E\u0434\u0435\u043B\u044E\u0441\u044C \u0438\u043C\u0438 \u0443 \u0441\u0435\u0431\u044F."
+      ];
+      setupDesktop();
+      lens();
+      restart();
+      try {
+        primeDrive();
+      } catch (error2) {
+        console.warn("\u041F\u0440\u043E\u043F\u0443\u0449\u0435\u043D\u0430 \u043F\u0440\u0435\u0434\u0432\u0430\u0440\u0438\u0442\u0435\u043B\u044C\u043D\u0430\u044F \u043E\u0442\u0440\u0438\u0441\u043E\u0432\u043A\u0430", error2);
+      }
+      if (launch) {
+        if (launch.record) movie.toggle();
+        introGo();
+        readyGas = false;
+      }
+      if (mode === "ready") titleFrame(performance.now());
+      else draw(1);
+      dirty = false;
+      clockLast = performance.now();
+      get("load").hidden = true;
+      window.pioneer.bind(
+        () => {
+          dirty = true;
+        },
+        () => {
+          if (mode === "run") pause();
+        },
+        () => mode,
+        () => driverDesk?.open || desktopPad?.capturing || movie.blocked || !get("languageBackdrop").hidden || get("screenHelp").open || get("touchEditor")?.open || mode === "pause" && !get("keySheet").hidden,
+        audioDrive.toggle,
+        screenSize
+      );
+      if (!launch) driverDesk?.offer();
+      if (!driverDesk?.open) offerQualityTip();
+      window.isReady = true;
+      requestAnimationFrame(animate);
+    }
+  }
+  var pioneerCopy = (() => {
+    const codes = ["ru", "en", "de", "fr", "es", "pt", "ar", "ja", "zh"];
+    const words = /* @__PURE__ */ Object.create(null);
+    const rows = `
+open|\u041E\u0442\u043A\u0440\u044B\u0442\u044C \u043C\u0430\u0433\u043D\u0438\u0442\u043E\u043B\u0443|Open stereo|Radio \xF6ffnen|Ouvrir l\u2019autoradio|Abrir la radio|Abrir o r\xE1dio|\u0641\u062A\u062D \u0627\u0644\u0645\u0633\u062C\u0644|\u30AB\u30FC\u30AA\u30FC\u30C7\u30A3\u30AA\u3092\u958B\u304F|\u6253\u5F00\u8F66\u8F7D\u97F3\u54CD
+radio|\u041C\u0430\u0433\u043D\u0438\u0442\u043E\u043B\u0430 Pioneer|Pioneer stereo|Pioneer-Radio|Autoradio Pioneer|Radio Pioneer|R\xE1dio Pioneer|\u0645\u0633\u062C\u0644 Pioneer|Pioneer \u30AB\u30FC\u30AA\u30FC\u30C7\u30A3\u30AA|Pioneer \u8F66\u8F7D\u97F3\u54CD
+sound|\u0417\u0432\u0443\u043A|Sound|Klang|Son|Sonido|Som|\u0627\u0644\u0635\u0648\u062A|\u97F3\u8CEA|\u97F3\u6548
+close|\u0417\u0430\u043A\u0440\u044B\u0442\u044C|Close|Schlie\xDFen|Fermer|Cerrar|Fechar|\u0625\u063A\u0644\u0627\u0642|\u9589\u3058\u308B|\u5173\u95ED
+seek|\u041F\u0435\u0440\u0435\u043C\u043E\u0442\u043A\u0430|Seek|Spulen|Position de lecture|Posici\xF3n|Posi\xE7\xE3o|\u0645\u0648\u0636\u0639 \u0627\u0644\u062A\u0634\u063A\u064A\u0644|\u518D\u751F\u4F4D\u7F6E|\u64AD\u653E\u8FDB\u5EA6
+prev|\u041F\u0440\u0435\u0434\u044B\u0434\u0443\u0449\u0438\u0439 \u0442\u0440\u0435\u043A|Previous track|Vorheriger Titel|Titre pr\xE9c\xE9dent|Pista anterior|Faixa anterior|\u0627\u0644\u0645\u0642\u0637\u0639 \u0627\u0644\u0633\u0627\u0628\u0642|\u524D\u306E\u66F2|\u4E0A\u4E00\u9996
+next|\u0421\u043B\u0435\u0434\u0443\u044E\u0449\u0438\u0439 \u0442\u0440\u0435\u043A|Next track|N\xE4chster Titel|Titre suivant|Pista siguiente|Pr\xF3xima faixa|\u0627\u0644\u0645\u0642\u0637\u0639 \u0627\u0644\u062A\u0627\u0644\u064A|\u6B21\u306E\u66F2|\u4E0B\u4E00\u9996
+play|\u0412\u043E\u0441\u043F\u0440\u043E\u0438\u0437\u0432\u0435\u0441\u0442\u0438|Play|Abspielen|Lecture|Reproducir|Reproduzir|\u062A\u0634\u063A\u064A\u0644|\u518D\u751F|\u64AD\u653E
+pause|\u041F\u0430\u0443\u0437\u0430|Pause|Pause|Pause|Pausa|Pausa|\u0625\u064A\u0642\u0627\u0641 \u0645\u0624\u0642\u062A|\u4E00\u6642\u505C\u6B62|\u6682\u505C
+volume|\u0413\u0440\u043E\u043C\u043A\u043E\u0441\u0442\u044C|Volume|Lautst\xE4rke|Volume|Volumen|Volume|\u0645\u0633\u062A\u0648\u0649 \u0627\u0644\u0635\u0648\u062A|\u97F3\u91CF|\u97F3\u91CF
+trunk|\u0421\u0430\u0431\u0432\u0443\u0444\u0435\u0440 \u0432 \u0431\u0430\u0433\u0430\u0436\u043D\u0438\u043A\u0435|Trunk subwoofer|Subwoofer im Kofferraum|Caisson dans le coffre|Subwoofer del maletero|Subwoofer no porta-malas|\u0645\u0636\u062E\u0645 \u0627\u0644\u062C\u0647\u064A\u0631 \u0641\u064A \u0627\u0644\u0635\u0646\u062F\u0648\u0642|\u30C8\u30E9\u30F3\u30AF\u306E\u30B5\u30D6\u30A6\u30FC\u30D5\u30A1\u30FC|\u540E\u5907\u53A2\u4F4E\u97F3\u70AE
+mute|\u0417\u0432\u0443\u043A \u0438\u0433\u0440\u044B \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D. \u041F\u0440\u043E\u0432\u0435\u0440\u044C \u043E\u0431\u0449\u0443\u044E \u0433\u0440\u043E\u043C\u043A\u043E\u0441\u0442\u044C.|Game audio is muted. Check master volume.|Spiel stummgeschaltet. Pr\xFCfe die Gesamtlautst\xE4rke.|Son du jeu coup\xE9. V\xE9rifie le volume g\xE9n\xE9ral.|El juego est\xE1 silenciado. Revisa el volumen general.|O jogo est\xE1 sem som. Verifique o volume geral.|\u0635\u0648\u062A \u0627\u0644\u0644\u0639\u0628\u0629 \u0645\u0643\u062A\u0648\u0645. \u062A\u062D\u0642\u0642 \u0645\u0646 \u0645\u0633\u062A\u0648\u0649 \u0627\u0644\u0635\u0648\u062A \u0627\u0644\u0639\u0627\u0645.|\u30B2\u30FC\u30E0\u306E\u97F3\u304C\u30AA\u30D5\u3067\u3059\u3002\u5168\u4F53\u306E\u97F3\u91CF\u3092\u3054\u78BA\u8A8D\u304F\u3060\u3055\u3044\u3002|\u6E38\u620F\u5DF2\u9759\u97F3\uFF0C\u8BF7\u68C0\u67E5\u4E3B\u97F3\u91CF\u3002
+add|\u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u043C\u0443\u0437\u044B\u043A\u0443|Add music|Musik hinzuf\xFCgen|Ajouter de la musique|A\xF1adir m\xFAsica|Adicionar m\xFAsicas|\u0625\u0636\u0627\u0641\u0629 \u0645\u0648\u0633\u064A\u0642\u0649|\u66F2\u3092\u8FFD\u52A0|\u6DFB\u52A0\u97F3\u4E50
+library|\u041C\u043E\u044F \u043C\u0443\u0437\u044B\u043A\u0430|My music|Meine Musik|Ma musique|Mi m\xFAsica|Minhas m\xFAsicas|\u0645\u0648\u0633\u064A\u0642\u0627\u064A|\u30DE\u30A4\u30DF\u30E5\u30FC\u30B8\u30C3\u30AF|\u6211\u7684\u97F3\u4E50
+empty|\u0412\u044B\u0431\u0435\u0440\u0438 \u043C\u0443\u0437\u044B\u043A\u0443 \u043D\u0430 \u0443\u0441\u0442\u0440\u043E\u0439\u0441\u0442\u0432\u0435|Choose music on this device|Musik auf dem Ger\xE4t ausw\xE4hlen|Choisis des titres sur cet appareil|Elige m\xFAsica de tu dispositivo|Escolha m\xFAsicas deste dispositivo|\u0627\u062E\u062A\u0631 \u0645\u0648\u0633\u064A\u0642\u0649 \u0645\u0646 \u062C\u0647\u0627\u0632\u0643|\u7AEF\u672B\u306E\u66F2\u3092\u9078\u3093\u3067\u304F\u3060\u3055\u3044|\u4ECE\u8BBE\u5907\u4E2D\u9009\u62E9\u97F3\u4E50
+playing|\u0421\u0435\u0439\u0447\u0430\u0441 \u0438\u0433\u0440\u0430\u0435\u0442|Now playing|Jetzt l\xE4uft|En lecture|Reproduciendo|Tocando agora|\u0642\u064A\u062F \u0627\u0644\u062A\u0634\u063A\u064A\u0644|\u518D\u751F\u4E2D|\u6B63\u5728\u64AD\u653E
+error|\u041E\u0448\u0438\u0431\u043A\u0430|Error|Fehler|Erreur|Error|Erro|\u062E\u0637\u0623|\u30A8\u30E9\u30FC|\u51FA\u9519
+remove|\u0423\u0431\u0440\u0430\u0442\u044C \u0438\u0437 \u043F\u043B\u0435\u0439\u043B\u0438\u0441\u0442\u0430|Remove from playlist|Aus Playlist entfernen|Retirer de la playlist|Quitar de la lista|Remover da playlist|\u0625\u0632\u0627\u0644\u0629 \u0645\u0646 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062A\u0634\u063A\u064A\u0644|\u30EA\u30B9\u30C8\u304B\u3089\u524A\u9664|\u4ECE\u64AD\u653E\u5217\u8868\u79FB\u9664
+drop|\u041F\u0435\u0440\u0435\u0442\u0430\u0449\u0438 \u0441\u044E\u0434\u0430 \u0430\u0443\u0434\u0438\u043E\u0444\u0430\u0439\u043B\u044B \u0438\u043B\u0438 \u0432\u044B\u0431\u0435\u0440\u0438 \u0438\u0445 \u043D\u0430 \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u0435.|Drop audio files here or choose them on your computer.|Ziehe Audiodateien hierher oder w\xE4hle sie auf dem Computer aus.|D\xE9pose des fichiers audio ici ou choisis-les sur ton ordinateur.|Arrastra aqu\xED los archivos de audio o el\xEDgelos en tu equipo.|Arraste os arquivos de \xE1udio ou selecione no computador.|\u0627\u0633\u062D\u0628 \u0627\u0644\u0645\u0644\u0641\u0627\u062A \u0627\u0644\u0635\u0648\u062A\u064A\u0629 \u0625\u0644\u0649 \u0647\u0646\u0627 \u0623\u0648 \u0627\u062E\u062A\u0631\u0647\u0627 \u0645\u0646 \u0627\u0644\u0643\u0645\u0628\u064A\u0648\u062A\u0631.|\u97F3\u697D\u30D5\u30A1\u30A4\u30EB\u3092\u3053\u3053\u306B\u30C9\u30ED\u30C3\u30D7\u3059\u308B\u304B\u3001\u30D1\u30BD\u30B3\u30F3\u304B\u3089\u9078\u3093\u3067\u304F\u3060\u3055\u3044\u3002|\u5C06\u97F3\u9891\u6587\u4EF6\u62D6\u5230\u6B64\u5904\uFF0C\u6216\u5728\u7535\u8111\u4E0A\u9009\u62E9\u3002
+storage|\u041C\u0443\u0437\u044B\u043A\u0430 \u0445\u0440\u0430\u043D\u0438\u0442\u0441\u044F \u043D\u0430 \u044D\u0442\u043E\u043C \u0443\u0441\u0442\u0440\u043E\u0439\u0441\u0442\u0432\u0435.|Music is stored on this device.|Musik bleibt auf diesem Ger\xE4t.|La musique est stock\xE9e sur cet appareil.|La m\xFAsica se guarda en este dispositivo.|As m\xFAsicas ficam neste dispositivo.|\u062A\u064F\u062D\u0641\u0638 \u0627\u0644\u0645\u0648\u0633\u064A\u0642\u0649 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u062C\u0647\u0627\u0632.|\u97F3\u697D\u306F\u3053\u306E\u7AEF\u672B\u306B\u4FDD\u5B58\u3055\u308C\u307E\u3059\u3002|\u97F3\u4E50\u4FDD\u5B58\u5728\u6B64\u8BBE\u5907\u4E0A\u3002
+playPause|\u041F\u0443\u0441\u043A \u0438 \u043F\u0430\u0443\u0437\u0430|Play / pause|Start / Pause|Lecture / pause|Reproducir / pausar|Reproduzir / pausar|\u062A\u0634\u063A\u064A\u0644 \u0648\u0625\u064A\u0642\u0627\u0641 \u0645\u0624\u0642\u062A|\u518D\u751F\u30FB\u4E00\u6642\u505C\u6B62|\u64AD\u653E\uFF0F\u6682\u505C
+tracks|\u0422\u0440\u0435\u043A\u0438|Tracks|Titel|Titres|Pistas|Faixas|\u0627\u0644\u0645\u0642\u0627\u0637\u0639|\u66F2\u9001\u308A|\u5207\u6B4C
+zoom|\u0423\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0439 \u0432 \u0437\u0430\u0435\u0437\u0434\u0435 \u0434\u043B\u044F \u043F\u0440\u0438\u0431\u043B\u0438\u0436\u0435\u043D\u0438\u044F|Hold to zoom in while driving|Beim Fahren zum Zoomen halten|Maintiens en course pour zoomer|Mant\xE9n para acercar la radio en carrera|Segure na corrida para ampliar|\u0627\u0636\u063A\u0637 \u0645\u0637\u0648\u0644\u064B\u0627 \u0623\u062B\u0646\u0627\u0621 \u0627\u0644\u0642\u064A\u0627\u062F\u0629 \u0644\u0644\u062A\u0642\u0631\u064A\u0628|\u8D70\u884C\u4E2D\u306B\u9577\u62BC\u3057\u3067\u62E1\u5927|\u884C\u9A76\u65F6\u6309\u4F4F\u53EF\u653E\u5927
+cabin|\u0417\u0432\u0443\u043A \u0432 \u0441\u0430\u043B\u043E\u043D\u0435|Cabin sound|Klang im Auto|Son \xE0 bord|Sonido interior|Som na cabine|\u0635\u0648\u062A \u0627\u0644\u0645\u0642\u0635\u0648\u0631\u0629|\u8ECA\u5185\u30B5\u30A6\u30F3\u30C9|\u8F66\u5185\u97F3\u6548
+compare|\u0411\u0435\u0437 \u043E\u0431\u0440\u0430\u0431\u043E\u0442\u043A\u0438|Original audio|Originalton|Son d\u2019origine|Son original|Som original|\u0627\u0644\u0635\u0648\u062A \u0627\u0644\u0623\u0635\u0644\u064A|\u539F\u97F3\u3092\u8074\u304F|\u542C\u539F\u58F0
+restore|\u0412\u0435\u0440\u043D\u0443\u0442\u044C \u043E\u0431\u0440\u0430\u0431\u043E\u0442\u043A\u0443|Restore effects|Effekte an|R\xE9activer les effets|Activar efectos|Ativar efeitos|\u0627\u0633\u062A\u0639\u0627\u062F\u0629 \u0627\u0644\u0645\u0624\u062B\u0631\u0627\u062A|\u52B9\u679C\u3092\u623B\u3059|\u6062\u590D\u97F3\u6548
+driver|\u041C\u0435\u0441\u0442\u043E \u0432\u043E\u0434\u0438\u0442\u0435\u043B\u044F|Driver\u2019s seat|Fahrersitz|Si\xE8ge conducteur|Asiento del conductor|Banco do motorista|\u0645\u0642\u0639\u062F \u0627\u0644\u0633\u0627\u0626\u0642|\u904B\u8EE2\u5E2D|\u9A7E\u9A76\u5EA7
+mine|\u041C\u043E\u0439 \u043F\u0440\u0435\u0441\u0435\u0442|My preset|Mein Profil|Mon pr\xE9r\xE9glage|Mi ajuste|Meu ajuste|\u0625\u0639\u062F\u0627\u062F\u064A|\u30DE\u30A4\u8A2D\u5B9A|\u6211\u7684\u9884\u8BBE
+eq|\u042D\u043A\u0432\u0430\u043B\u0430\u0439\u0437\u0435\u0440|Equalizer|Equalizer|\xC9galiseur|Ecualizador|Equalizador|\u0645\u0639\u0627\u062F\u0644 \u0627\u0644\u0635\u0648\u062A|\u30A4\u30B3\u30E9\u30A4\u30B6\u30FC|\u5747\u8861\u5668
+acoustics|\u0410\u043A\u0443\u0441\u0442\u0438\u043A\u0430 \u0441\u0430\u043B\u043E\u043D\u0430|Cabin acoustics|Innenraumakustik|Acoustique de l\u2019habitacle|Ac\xFAstica del habit\xE1culo|Ac\xFAstica da cabine|\u0635\u0648\u062A\u064A\u0627\u062A \u0627\u0644\u0645\u0642\u0635\u0648\u0631\u0629|\u8ECA\u5185\u306E\u97F3\u97FF|\u8F66\u5185\u58F0\u573A
+save|\u0421\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C \u043A\u0430\u043A \u043C\u043E\u0439 \u043F\u0440\u0435\u0441\u0435\u0442|Save as my preset|Als mein Profil speichern|Enregistrer mon pr\xE9r\xE9glage|Guardar como mi ajuste|Salvar como meu ajuste|\u062D\u0641\u0638 \u0643\u0625\u0639\u062F\u0627\u062F \u0634\u062E\u0635\u064A|\u30DE\u30A4\u8A2D\u5B9A\u3068\u3057\u3066\u4FDD\u5B58|\u4FDD\u5B58\u4E3A\u6211\u7684\u9884\u8BBE
+body|\u0420\u0435\u0437\u043E\u043D\u0430\u043D\u0441|Resonance|Resonanz|R\xE9sonance|Resonancia|Resson\xE2ncia|\u0627\u0644\u0631\u0646\u064A\u0646|\u5171\u9CF4|\u5171\u632F
+space|\u041E\u0442\u0440\u0430\u0436\u0435\u043D\u0438\u044F|Reflections|Reflexionen|R\xE9flexions|Reflexiones|Reflexos|\u0627\u0644\u0627\u0646\u0639\u0643\u0627\u0633\u0627\u062A|\u53CD\u5C04\u97F3|\u53CD\u5C04\u58F0
+rear|\u041F\u0435\u0440\u0435\u0434 / \u0437\u0430\u0434|Front / rear|Vorn / hinten|Avant / arri\xE8re|Del. / tras.|Frente / tr\xE1s|\u0623\u0645\u0627\u0645 / \u062E\u0644\u0641|\u524D\u5F8C|\u524D\uFF0F\u540E
+pan|\u0411\u0430\u043B\u0430\u043D\u0441|Balance|Balance|Balance|Balance|Balan\xE7o|\u0627\u0644\u062A\u0648\u0627\u0632\u0646|\u5DE6\u53F3\u30D0\u30E9\u30F3\u30B9|\u5DE6\u53F3\u5E73\u8861
+left|\u041B\u0435\u0432\u043E|Left|Links|Gauche|Izq.|Esq.|\u064A\u0633\u0627\u0631|\u5DE6|\u5DE6
+right|\u041F\u0440\u0430\u0432\u043E|Right|Rechts|Droite|Der.|Dir.|\u064A\u0645\u064A\u0646|\u53F3|\u53F3
+center|\u0426\u0435\u043D\u0442\u0440|Center|Mitte|Centre|Centro|Centro|\u0648\u0633\u0637|\u4E2D\u592E|\u5C45\u4E2D
+sub|\u041C\u043E\u0449\u043D\u043E\u0441\u0442\u044C|Level|Pegel|Niveau|Nivel|N\xEDvel|\u0627\u0644\u0645\u0633\u062A\u0648\u0649|\u51FA\u529B|\u529F\u7387
+off|\u0412\u044B\u043A\u043B.|Off|Aus|Non|No|N\xE3o|\u0625\u064A\u0642\u0627\u0641|\u30AA\u30D5|\u5173
+rattle|\u0414\u0440\u0435\u0431\u0435\u0437\u0433|Rattle|Klappern|Vibrations|Vibraci\xF3n|Vibra\xE7\xE3o|\u0627\u0644\u0627\u0647\u062A\u0632\u0627\u0632|\u30D3\u30D3\u308A\u97F3|\u9707\u98A4\u58F0
+threshold|\u041F\u043E\u0440\u043E\u0433|Threshold|Schwelle|Seuil|Umbral|Limiar|\u0627\u0644\u0639\u062A\u0628\u0629|\u3057\u304D\u3044\u5024|\u9608\u503C
+original|\u041E\u0440\u0438\u0433\u0438\u043D\u0430\u043B\u044C\u043D\u044B\u0439 \u0437\u0432\u0443\u043A. \u041D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0441\u043E\u0445\u0440\u0430\u043D\u0435\u043D\u044B.|Original sound. Your settings are unchanged.|Originalton. Deine Einstellungen bleiben erhalten.|Son d\u2019origine. Tes r\xE9glages sont conserv\xE9s.|Sonido original. Se conservan tus ajustes.|Som original. Seus ajustes foram mantidos.|\u0627\u0644\u0635\u0648\u062A \u0627\u0644\u0623\u0635\u0644\u064A. \u0625\u0639\u062F\u0627\u062F\u0627\u062A\u0643 \u0644\u0645 \u062A\u062A\u063A\u064A\u0631.|\u539F\u97F3\u3067\u518D\u751F\u4E2D\u3002\u8A2D\u5B9A\u306F\u5909\u308F\u308A\u307E\u305B\u3093\u3002|\u6B63\u5728\u64AD\u653E\u539F\u58F0\uFF0C\u8BBE\u7F6E\u4FDD\u6301\u4E0D\u53D8\u3002
+active|\u0422\u0432\u043E\u0439 \u043F\u0440\u0435\u0441\u0435\u0442 \u0432\u043A\u043B\u044E\u0447\u0451\u043D \u0438 \u0441\u043E\u0445\u0440\u0430\u043D\u0451\u043D.|Your preset is active and saved.|Dein Profil ist aktiv und gespeichert.|Ton pr\xE9r\xE9glage est actif et enregistr\xE9.|Tu ajuste est\xE1 activo y guardado.|Seu ajuste est\xE1 ativo e salvo.|\u0625\u0639\u062F\u0627\u062F\u0643 \u0645\u0641\u0639\u0651\u0644 \u0648\u0645\u062D\u0641\u0648\u0638.|\u30DE\u30A4\u8A2D\u5B9A\u3092\u9069\u7528\u30FB\u4FDD\u5B58\u3057\u307E\u3057\u305F\u3002|\u5DF2\u542F\u7528\u5E76\u4FDD\u5B58\u4F60\u7684\u9884\u8BBE\u3002
+live|\u0418\u0437\u043C\u0435\u043D\u044F\u0439 \u0437\u0432\u0443\u043A \u0432\u043E \u0432\u0440\u0435\u043C\u044F \u0432\u043E\u0441\u043F\u0440\u043E\u0438\u0437\u0432\u0435\u0434\u0435\u043D\u0438\u044F.|Adjust the sound as you listen.|Passe den Klang beim H\xF6ren an.|Ajuste le son pendant la lecture.|Ajusta el sonido mientras escuchas.|Ajuste o som enquanto ouve.|\u0639\u062F\u0651\u0644 \u0627\u0644\u0635\u0648\u062A \u0623\u062B\u0646\u0627\u0621 \u0627\u0644\u0627\u0633\u062A\u0645\u0627\u0639.|\u518D\u751F\u3057\u306A\u304C\u3089\u8ABF\u6574\u3067\u304D\u307E\u3059\u3002|\u53EF\u5728\u64AD\u653E\u65F6\u8C03\u6574\u97F3\u6548\u3002
+keep|\u0421\u043E\u0445\u0440\u0430\u043D\u0438 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0434\u043B\u044F \u0441\u043B\u0435\u0434\u0443\u044E\u0449\u0438\u0445 \u0437\u0430\u043F\u0443\u0441\u043A\u043E\u0432.|Save these settings for next time.|Speichere die Einstellungen f\xFCr den n\xE4chsten Start.|Enregistre ces r\xE9glages pour la prochaine fois.|Guarda estos ajustes para la pr\xF3xima vez.|Salve os ajustes para a pr\xF3xima vez.|\u0627\u062D\u0641\u0638 \u0627\u0644\u0625\u0639\u062F\u0627\u062F\u0627\u062A \u0644\u0644\u0645\u0631\u0629 \u0627\u0644\u0642\u0627\u062F\u0645\u0629.|\u6B21\u56DE\u3082\u4F7F\u3046\u306B\u306F\u8A2D\u5B9A\u3092\u4FDD\u5B58\u3057\u3066\u304F\u3060\u3055\u3044\u3002|\u4FDD\u5B58\u8BBE\u7F6E\uFF0C\u4E0B\u6B21\u542F\u52A8\u65F6\u4F7F\u7528\u3002
+saved|\u041F\u0440\u0435\u0441\u0435\u0442 \u0441\u043E\u0445\u0440\u0430\u043D\u0451\u043D. \u041E\u043D \u0432\u043A\u043B\u044E\u0447\u0438\u0442\u0441\u044F \u043F\u0440\u0438 \u0441\u043B\u0435\u0434\u0443\u044E\u0449\u0435\u043C \u0437\u0430\u043F\u0443\u0441\u043A\u0435.|Preset saved. It will load at startup.|Profil gespeichert. Es wird beim Start geladen.|Pr\xE9r\xE9glage enregistr\xE9 pour le prochain d\xE9marrage.|Ajuste guardado para el pr\xF3ximo inicio.|Ajuste salvo para a pr\xF3xima sess\xE3o.|\u062A\u0645 \u062D\u0641\u0638 \u0627\u0644\u0625\u0639\u062F\u0627\u062F \u0644\u0644\u062A\u0634\u063A\u064A\u0644 \u0627\u0644\u0642\u0627\u062F\u0645.|\u4FDD\u5B58\u3057\u307E\u3057\u305F\u3002\u6B21\u56DE\u3082\u3053\u306E\u8A2D\u5B9A\u3092\u4F7F\u3044\u307E\u3059\u3002|\u5DF2\u4FDD\u5B58\u9884\u8BBE\uFF0C\u4E0B\u6B21\u542F\u52A8\u65F6\u81EA\u52A8\u542F\u7528\u3002
+temporary|\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0441\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C \u043F\u0440\u0435\u0441\u0435\u0442. \u041E\u043D \u0434\u0435\u0439\u0441\u0442\u0432\u0443\u0435\u0442 \u0434\u043E \u0432\u044B\u0445\u043E\u0434\u0430.|Couldn\u2019t save. These settings last until you quit.|Speichern fehlgeschlagen. Das Profil gilt bis zum Beenden.|\xC9chec de l\u2019enregistrement. R\xE9glages valables pour cette session.|No se pudo guardar. El ajuste solo durar\xE1 esta sesi\xF3n.|N\xE3o foi poss\xEDvel salvar. O ajuste vale s\xF3 nesta sess\xE3o.|\u062A\u0639\u0630\u0631 \u0627\u0644\u062D\u0641\u0638. \u0627\u0644\u0625\u0639\u062F\u0627\u062F\u0627\u062A \u0645\u062A\u0627\u062D\u0629 \u062D\u062A\u0649 \u0627\u0644\u062E\u0631\u0648\u062C.|\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u8A2D\u5B9A\u306F\u4ECA\u56DE\u306E\u307F\u6709\u52B9\u3067\u3059\u3002|\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BBE\u7F6E\u4EC5\u6B64\u6B21\u6709\u6548\u3002
+resume|\u041D\u0430\u0436\u043C\u0438 \xAB\u0412\u043E\u0441\u043F\u0440\u043E\u0438\u0437\u0432\u0435\u0441\u0442\u0438\xBB, \u0447\u0442\u043E\u0431\u044B \u0432\u0435\u0440\u043D\u0443\u0442\u044C \u0437\u0432\u0443\u043A.|Press play to resume audio.|Dr\xFCcke auf Wiedergabe, um fortzufahren.|Appuie sur lecture pour relancer le son.|Pulsa reproducir para volver a escuchar.|Toque em reproduzir para retomar o som.|\u0627\u0636\u063A\u0637 \u0639\u0644\u0649 \u0627\u0644\u062A\u0634\u063A\u064A\u0644 \u0644\u0627\u0633\u062A\u0626\u0646\u0627\u0641 \u0627\u0644\u0635\u0648\u062A.|\u518D\u751F\u30DC\u30BF\u30F3\u3067\u518D\u958B\u3067\u304D\u307E\u3059\u3002|\u70B9\u51FB\u64AD\u653E\u4EE5\u6062\u590D\u58F0\u97F3\u3002
+playlistError|\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0441\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C \u0438\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u044F \u043F\u043B\u0435\u0439\u043B\u0438\u0441\u0442\u0430.|Couldn\u2019t save playlist changes.|Playlist konnte nicht gespeichert werden.|Impossible d\u2019enregistrer la playlist.|No se pudo guardar la lista.|N\xE3o foi poss\xEDvel salvar a playlist.|\u062A\u0639\u0630\u0631 \u062D\u0641\u0638 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062A\u0634\u063A\u064A\u0644.|\u30D7\u30EC\u30A4\u30EA\u30B9\u30C8\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002|\u65E0\u6CD5\u4FDD\u5B58\u64AD\u653E\u5217\u8868\u3002
+badFile|\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u0442\u043A\u0440\u044B\u0442\u044C \xAB{0}\xBB. \u0412\u044B\u0431\u0435\u0440\u0438 \u0434\u0440\u0443\u0433\u043E\u0439 \u0444\u0430\u0439\u043B.|Can\u2019t play \u201C{0}\u201D. Choose another file.|\u201E{0}\u201C l\xE4sst sich nicht abspielen. W\xE4hle eine andere Datei.|Lecture de \xAB {0} \xBB impossible. Choisis un autre fichier.|No se puede reproducir \xAB{0}\xBB. Elige otro archivo.|N\xE3o foi poss\xEDvel tocar \u201C{0}\u201D. Escolha outro arquivo.|\u062A\u0639\u0630\u0631 \u062A\u0634\u063A\u064A\u0644 \xAB{0}\xBB. \u0627\u062E\u062A\u0631 \u0645\u0644\u0641\u064B\u0627 \u0622\u062E\u0631.|\u300C{0}\u300D\u3092\u518D\u751F\u3067\u304D\u307E\u305B\u3093\u3002\u5225\u306E\u30D5\u30A1\u30A4\u30EB\u3092\u9078\u3093\u3067\u304F\u3060\u3055\u3044\u3002|\u65E0\u6CD5\u64AD\u653E\u201C{0}\u201D\uFF0C\u8BF7\u9009\u62E9\u5176\u4ED6\u6587\u4EF6\u3002
+fallback|\u0410\u043A\u0443\u0441\u0442\u0438\u043A\u0430 \u0441\u0430\u043B\u043E\u043D\u0430 \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u043D\u0430. \u0418\u0433\u0440\u0430\u0435\u0442 \u043E\u0440\u0438\u0433\u0438\u043D\u0430\u043B.|Cabin effects unavailable. Playing original audio.|Innenraumeffekte nicht verf\xFCgbar. Originalton aktiv.|Effets indisponibles. Lecture du son d\u2019origine.|Efectos no disponibles. Se reproduce el sonido original.|Efeitos indispon\xEDveis. Reproduzindo som original.|\u0645\u0624\u062B\u0631\u0627\u062A \u0627\u0644\u0645\u0642\u0635\u0648\u0631\u0629 \u063A\u064A\u0631 \u0645\u062A\u0627\u062D\u0629. \u064A\u064F\u0634\u063A\u0644 \u0627\u0644\u0635\u0648\u062A \u0627\u0644\u0623\u0635\u0644\u064A.|\u8ECA\u5185\u52B9\u679C\u304C\u4F7F\u3048\u306A\u3044\u305F\u3081\u3001\u539F\u97F3\u3067\u518D\u751F\u3057\u307E\u3059\u3002|\u8F66\u5185\u97F3\u6548\u4E0D\u53EF\u7528\uFF0C\u6B63\u5728\u64AD\u653E\u539F\u58F0\u3002
+session|\u041F\u043B\u0435\u0439\u043B\u0438\u0441\u0442 \u0434\u043E\u0441\u0442\u0443\u043F\u0435\u043D \u0442\u043E\u043B\u044C\u043A\u043E \u0434\u043E \u0432\u044B\u0445\u043E\u0434\u0430 \u0438\u0437 \u0438\u0433\u0440\u044B.|This playlist lasts until you quit.|Die Playlist bleibt nur bis zum Beenden erhalten.|Playlist disponible pour cette session seulement.|La lista solo estar\xE1 disponible en esta sesi\xF3n.|A playlist s\xF3 vale para esta sess\xE3o.|\u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062A\u0634\u063A\u064A\u0644 \u0645\u062A\u0627\u062D\u0629 \u062D\u062A\u0649 \u0627\u0644\u062E\u0631\u0648\u062C \u0641\u0642\u0637.|\u30D7\u30EC\u30A4\u30EA\u30B9\u30C8\u306F\u4ECA\u56DE\u306E\u307F\u6709\u52B9\u3067\u3059\u3002|\u64AD\u653E\u5217\u8868\u4EC5\u672C\u6B21\u6709\u6548\u3002
+choose|\u0412\u044B\u0431\u0435\u0440\u0438 \u0430\u0443\u0434\u0438\u043E\u0444\u0430\u0439\u043B, \u043D\u0430\u043F\u0440\u0438\u043C\u0435\u0440 MP3, WAV, FLAC \u0438\u043B\u0438 OGG.|Choose an audio file such as MP3, WAV, FLAC or OGG.|W\xE4hle eine Audiodatei wie MP3, WAV, FLAC oder OGG.|Choisis un fichier audio (MP3, WAV, FLAC ou OGG).|Elige un archivo de audio como MP3, WAV, FLAC u OGG.|Escolha um arquivo de \xE1udio como MP3, WAV, FLAC ou OGG.|\u0627\u062E\u062A\u0631 \u0645\u0644\u0641\u064B\u0627 \u0635\u0648\u062A\u064A\u064B\u0627 \u0645\u062B\u0644 MP3 \u0623\u0648 WAV \u0623\u0648 FLAC \u0623\u0648 OGG.|MP3\u3001WAV\u3001FLAC\u3001OGG \u306A\u3069\u306E\u97F3\u58F0\u30D5\u30A1\u30A4\u30EB\u3092\u9078\u3093\u3067\u304F\u3060\u3055\u3044\u3002|\u8BF7\u9009\u62E9 MP3\u3001WAV\u3001FLAC \u6216 OGG \u7B49\u97F3\u9891\u6587\u4EF6\u3002
+noSpace|\u041C\u0430\u043B\u043E \u043C\u0435\u0441\u0442\u0430. \u041D\u043E\u0432\u044B\u0435 \u0442\u0440\u0435\u043A\u0438 \u0434\u043E\u0441\u0442\u0443\u043F\u043D\u044B \u0434\u043E \u0432\u044B\u0445\u043E\u0434\u0430.|Low storage. New tracks are available until you quit.|Zu wenig Speicher. Neue Titel bleiben bis zum Beenden.|Stockage insuffisant. Nouveaux titres disponibles jusqu\u2019\xE0 la fermeture.|Falta espacio. Las pistas nuevas solo durar\xE1n esta sesi\xF3n.|Pouco espa\xE7o. Novas faixas s\xF3 duram at\xE9 sair.|\u0627\u0644\u0645\u0633\u0627\u062D\u0629 \u063A\u064A\u0631 \u0643\u0627\u0641\u064A\u0629. \u0627\u0644\u0645\u0642\u0627\u0637\u0639 \u0627\u0644\u062C\u062F\u064A\u062F\u0629 \u0645\u062A\u0627\u062D\u0629 \u062D\u062A\u0649 \u0627\u0644\u062E\u0631\u0648\u062C.|\u5BB9\u91CF\u4E0D\u8DB3\u306E\u305F\u3081\u3001\u65B0\u3057\u3044\u66F2\u306F\u4ECA\u56DE\u306E\u307F\u6709\u52B9\u3067\u3059\u3002|\u7A7A\u95F4\u4E0D\u8DB3\uFF0C\u65B0\u66F2\u76EE\u4EC5\u672C\u6B21\u6709\u6548\u3002
+duplicate|\u042D\u0442\u0438 \u0442\u0440\u0435\u043A\u0438 \u0443\u0436\u0435 \u0432 \u043F\u043B\u0435\u0439\u043B\u0438\u0441\u0442\u0435.|These tracks are already in the playlist.|Diese Titel sind bereits in der Playlist.|Ces titres sont d\xE9j\xE0 dans la playlist.|Las pistas ya est\xE1n en la lista.|As faixas j\xE1 est\xE3o na playlist.|\u0627\u0644\u0645\u0642\u0627\u0637\u0639 \u0645\u0648\u062C\u0648\u062F\u0629 \u0628\u0627\u0644\u0641\u0639\u0644 \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062A\u0634\u063A\u064A\u0644.|\u3053\u306E\u66F2\u306F\u8FFD\u52A0\u6E08\u307F\u3067\u3059\u3002|\u8FD9\u4E9B\u66F2\u76EE\u5DF2\u5728\u5217\u8868\u4E2D\u3002
+`;
+    for (const row of rows.trim().split("\n")) {
+      const [key, ...text] = row.split("|");
+      words[key] = Object.fromEntries(codes.map((code, i) => [code, text[i]]));
+    }
+    return (key, arg) => words[key][northLocale.langCode()].replace("{0}", () => arg);
+  })();
+  window.pioneer = (() => {
+    const host = document.createElement("div");
+    host.id = "pioneer-player";
+    const shadow = host.attachShadow({ mode: "open" });
+    shadow.innerHTML = `<style>:host{all:initial;color-scheme:dark;pointer-events:auto;font:14px "Segoe UI",sans-serif;color:#f5f2ee}
+*{box-sizing:border-box}button,input{font:inherit;color:inherit;cursor:pointer}button{background:#ffffff0d;border:1px solid #ffffff19;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:0 12px}
+button:disabled,input:disabled{opacity:.42;cursor:default}button:enabled:hover{background:#ffffff1a}button:active{transform:scale(.97)}
+[hidden]{display:none!important}kbd{font:12px Consolas,monospace;border:1px solid #ffffff38;border-radius:4px;padding:2px 5px}
+#open{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:1010;gap:10px;font-weight:600;letter-spacing:.03em;background:#111316df;color:#faf4ef}
+#open span{color:#fe7955;font-size:18px}#open:hover{background:#302322}
+dialog{background:linear-gradient(155deg,#262729,#111315 50%);box-shadow:0 24px 100px #000b;border:1px solid #ffffff29;color:inherit;max-height:92vh;width:min(510px,94vw);padding:0;border-radius:18px;scrollbar-width:thin}
+dialog::backdrop{background:#0304069c;backdrop-filter:blur(7px)}section{padding:18px 22px 20px}
+header,.top,#controls,label,#keys{display:flex;align-items:center;gap:10px}
+header strong{font:italic 900 23px Arial,sans-serif;letter-spacing:-1.3px;transform:scaleX(1.17);transform-origin:left;margin-right:15px}
+header small{font-size:10px;letter-spacing:.13em;color:#a6a6a7}#close{margin-left:auto;font-size:23px;background:none;border:0;color:#ddd}
+#glass{margin:14px 0;padding:16px 17px;border-radius:9px;background:linear-gradient(168deg,#15191d,#06090a 72%);box-shadow:inset 0 2px 5px #000,0 1px #ffffff24}
+.top{justify-content:space-between;color:#c0c7ca;font:12px Consolas,monospace;letter-spacing:.04em}
+#source{color:#ff805c;text-transform:uppercase}#song{font:600 21px "Segoe UI",sans-serif;margin:9px 0 14px;max-height:82px;overflow:auto;overflow-wrap:anywhere;user-select:text}
+input{accent-color:#fc6948}#seek{flex:1;min-width:0;height:5px}
+#controls{margin:0 0 14px;gap:6px}svg{width:20px;fill:currentColor}#controls button{padding:0;width:38px;height:38px;border-radius:50%}#toggle{width:48px!important;height:48px!important;background:#f96141;border-color:#fd896d;color:#190c08}#toggle:hover{background:#ff8268}
+label{margin-left:auto;color:#ccc;font-size:13px}#gain{width:100px}#gainText{min-width:36px;font-variant-numeric:tabular-nums}
+#add{width:100%;height:40px;font-weight:600}#notice,#mute{color:#ffad85;font-size:13px;margin:6px 0}#list{list-style:none;padding:0;margin:10px 0;max-height:22vh;overflow:auto;scrollbar-width:thin}
+li{display:flex;border-bottom:1px solid #ffffff0f}li button{border:0;background:none;text-align:left}li button:first-child{flex:1;justify-content:flex-start;overflow-wrap:anywhere;min-width:0;padding:9px 8px}li button:first-child:before{content:attr(data-index);font:12px Consolas;margin-right:12px;color:#999}li button:last-child{font-size:20px;color:#aaa}.active button:first-child{color:#ff8665}.active button:first-child:before{color:#ff8665}
+footer,#keys{font-size:12px;line-height:1.55;color:#aaa}#keys{margin-top:14px;gap:6px;flex-wrap:wrap;color:#ccc}#keys kbd:not(:first-child){margin-left:7px}#keys kbd+kbd{margin-left:0!important}
+@media(max-height:650px){section{padding:10px 16px}#list{max-height:15vh}#glass{padding:10px 16px;margin:6px 0}}
+header{gap:7px}header strong{margin-right:16px}#close{margin-left:2px}
+#sound{margin-left:auto;gap:7px;font-size:13px;font-weight:600;min-height:32px}
+#sound svg{width:17px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round}
+#sound[aria-expanded=true],#sound:enabled:hover{color:#ff997d;background:#ff79461c;border-color:#ff8c633d}
+dialog.wide{width:min(948px,96vw)}
+.wide .layout{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:18px}
+.wide #glass{margin-top:0}.wide #list{max-height:min(28vh,245px)}
+.library{min-width:0}#meter{display:flex;align-items:center;gap:3px;height:12px;margin:9px 0 15px}
+#meter i{height:7px;flex:1;background:#272e32;border-radius:1px}
+#meter .lit{background:#ff8259;box-shadow:0 0 6px #ff5b241f}#meter .hold{background:#ffe5cb}
+#meter i.lit:nth-last-child(-n+4){background:#ff483e}
+#room{border-left:1px solid #ffffff20;padding-left:22px;min-width:0}
+#room h2{font-size:19px;letter-spacing:-.4px;margin:0;font-weight:600}
+#room .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#room button{font-size:13px;min-height:32px;gap:6px;padding:0 11px}
+#room #compare{color:#efefef;font-weight:500;min-width:127px}
+#room #compare[aria-pressed=true]{color:#ff9a76;border-color:#fc774780}
+#profile{display:flex;gap:7px;align-items:center;margin:14px 0 18px}
+#profile button{flex:1}#profile button[aria-pressed=true]{background:#e2e4e6;color:#111419;border-color:#e2e4e6;font-weight:600}
+#profile button:disabled{opacity:.52}#profile button[aria-pressed=false]:enabled:hover{background:#ffffff1a}
+#room .cap{color:#bbbfc3;font-size:11px;font-weight:600;letter-spacing:.11em;text-transform:uppercase}
+#bands{display:flex;justify-content:space-around;gap:3px;background:#090c0f99;border-radius:10px;border:1px solid #ffffff10;padding:10px 6px;margin:8px 0 18px;position:relative}
+#bands:before{content:'';position:absolute;inset:50% 20px auto;border-top:1px dashed #ffffff29}
+#room label{margin:0;color:#e3e5e7;font-size:13px}
+#room output{font-variant-numeric:tabular-nums;color:#ff9a78;font-size:13px;line-height:18px;text-align:right}
+#bands label{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;min-width:50px}
+#bands output{font-weight:600}
+#room input{margin:0;padding:0;accent-color:#fc7651}
+#bands input{writing-mode:vertical-lr;direction:rtl;height:clamp(74px,13vh,124px);width:22px;position:relative}
+#room .param{display:grid;grid-template-columns:104px 1fr 94px;gap:10px;align-items:center;margin:12px 0}
+#room .param input{width:100%;min-width:0}
+#room .param output{font-size:12px;color:#c5c6c8}
+#room #keep{margin-top:6px;background:#fa724f;color:#1a0d09;border:0;font-weight:650;width:100%;height:39px;font-size:14px}
+#room #keep:enabled:hover{background:#ff8869}
+#room #feedback{font-size:12px;line-height:1.4;margin-top:8px;color:#b9babc;min-height:17px}
+#room #feedback.ok{color:#ff9a78}
+@media(max-height:700px){.wide .layout{margin-top:8px}#room .param{margin:7px 0}#profile{margin:8px 0}#bands{padding:6px;margin:5px 0 10px}#bands input{height:66px}#room #keep{height:34px}}
+@media(max-width:900px){.wide .layout{gap:14px}#room{padding-left:14px}.wide section{padding:12px}#room .param{grid-template-columns:96px 1fr 83px;gap:7px}#gain{width:80px}}
+@media(max-width:760px){.wide .layout{display:flex;flex-direction:column}#room{border:0;padding:0}.wide .library>:is(#list,footer,#keys,#add){display:none}header small{display:none}#gain{width:60px}}
+
+#trunk{padding:13px 15px 3px;margin:17px 0;background:#0e1012c9;border:1px solid #ffffff13;border-radius:10px}
+#trunk h3{margin:0 0 11px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;letter-spacing:.01em}
+#trunk svg{fill:none;width:18px;height:18px;stroke:#ff8259;stroke-width:1.65}
+#vibration{width:53px;height:7px;display:block;margin-left:auto;background:#292d31;mask:repeating-linear-gradient(90deg,black 0 5px,transparent 5px 7px)}
+#vibration i{display:block;height:100%;background:#ff895f;transform-origin:left;transform:scaleX(0)}
+#trunk .param{display:grid;grid-template-columns:104px 1fr 54px;margin:10px 0;color:#e3e5e7;font-size:13px}
+#trunk input{width:100%;min-width:0;margin:0;padding:0;accent-color:#fc7651}
+#trunk output{text-align:right;font-size:12px;color:#c5c6c8;font-variant-numeric:tabular-nums}
+#trunk .param:has(input:disabled){opacity:.58}
+#trunk .param input:disabled{opacity:.82}
+.wide #list{max-height:clamp(85px,calc(13vh - 26px),116px)}
+@media(max-height:740px){#trunk{padding:9px 10px 2px;margin:8px 0}#trunk h3{margin:0 0 6px}#trunk .param{margin:5px 0}.wide footer,.wide #keys{display:none}.wide #list{max-height:72px;margin:6px 0}.wide #meter{margin:7px 0 10px}}
+@media(max-width:900px){#trunk .param{grid-template-columns:96px 1fr 45px}}
+</style><button id="open" hidden><span>\u266B</span> Pioneer <kbd>O</kbd></button>
+<dialog aria-label="\u041C\u0430\u0433\u043D\u0438\u0442\u043E\u043B\u0430 Pioneer"><section>
+<header><strong>Pioneer</strong><small>MVH-150UB</small><button id="sound" aria-expanded="false" aria-controls="room"><svg viewBox="0 0 24 24"><path d="M5 3v8m0 5v5M2 14h6m4-11v3m0 5v10M9 8h6m4-5v10m0 5v3m-3-5h6"/></svg>\u0417\u0432\u0443\u043A</button><button title="\u0417\u0430\u043A\u0440\u044B\u0442\u044C \xB7 Esc" id="close" aria-label="\u0417\u0430\u043A\u0440\u044B\u0442\u044C">\xD7</button></header><div class="layout"><div class="library">
+<div id="glass"><div class="top"><span id="source"></span><span id="position"></span></div>
+<div id="song"></div><div id="meter" aria-hidden="true"></div><div class="top"><input id="seek" aria-label="\u041F\u0435\u0440\u0435\u043C\u043E\u0442\u043A\u0430" type="range" min="0" max="1000" value="0"><output id="clock"></output></div></div>
+<div id="controls">
+<button id="back" title="\u041F\u0440\u0435\u0434\u044B\u0434\u0443\u0449\u0438\u0439 \xB7 [" aria-label="\u041F\u0440\u0435\u0434\u044B\u0434\u0443\u0449\u0438\u0439"><svg viewBox="0 0 24 24"><path d="M5 5h2v14H5zM20 5L8 12l12 7z"/></svg></button>
+<button id="toggle"></button>
+<button id="next" title="\u0421\u043B\u0435\u0434\u0443\u044E\u0449\u0438\u0439 \xB7 ]" aria-label="\u0421\u043B\u0435\u0434\u0443\u044E\u0449\u0438\u0439"><svg viewBox="0 0 24 24"><path d="M17 5h2v14h-2zM4 5l12 7-12 7z"/></svg></button>
+<label>\u0413\u0440\u043E\u043C\u043A\u043E\u0441\u0442\u044C <input id="gain" type="range" min="0" max="100" step="1"><output id="gainText"></output></label></div>
+<div id="trunk" hidden>
+<h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="1.5" width="18" height="21" rx="3"/><circle cx="12" cy="13" r="6.3"/><circle cx="12" cy="13" r="2.4"/><path d="M7 4.5h2m6 0h2"/></svg>\u0421\u0430\u0431\u0432\u0443\u0444\u0435\u0440 \u0432 \u0431\u0430\u0433\u0430\u0436\u043D\u0438\u043A\u0435<span id="vibration" title="\u0414\u0440\u0435\u0431\u0435\u0437\u0433 \u043E\u0431\u0448\u0438\u0432\u043A\u0438" aria-hidden="true"><i></i></span></h3>
+</div><div id="mute" hidden>\u0417\u0432\u0443\u043A \u0438\u0433\u0440\u044B \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D. \u041D\u0430\u0436\u043C\u0438 M \u043F\u043E\u0441\u043B\u0435 \u0437\u0430\u043A\u0440\u044B\u0442\u0438\u044F \u043F\u043B\u0435\u0435\u0440\u0430.</div>
+<input id="files" type="file" accept="audio/*,.mp3,.flac,.wav,.ogg,.m4a,.opus" multiple hidden>
+<button id="add">\uFF0B \u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u043C\u0443\u0437\u044B\u043A\u0443</button><div id="notice" role="status"></div>
+<ol id="list"></ol><footer>\u041F\u0435\u0440\u0435\u0442\u0430\u0449\u0438 \u0444\u0430\u0439\u043B\u044B \u0432 \u0438\u0433\u0440\u0443 \u0438\u043B\u0438 \u0432\u044B\u0431\u0435\u0440\u0438 \u0438\u0445 \u043D\u0430 \u043A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440\u0435. \u041A\u043E\u043F\u0438\u0438 \u0441\u043E\u0445\u0440\u0430\u043D\u044F\u044E\u0442\u0441\u044F \u0432 \u043F\u0440\u043E\u0444\u0438\u043B\u0435 \u043C\u043E\u0434\u0430.</footer>
+<div id="keys"><kbd>K</kbd> \u041F\u0430\u0443\u0437\u0430 <kbd>[</kbd><kbd>]</kbd> \u0422\u0440\u0435\u043A\u0438 <kbd>I</kbd> \u0423\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0439 \u0434\u043B\u044F \u043A\u0440\u0443\u043F\u043D\u043E\u0433\u043E \u043F\u043B\u0430\u043D\u0430</div>
+</div><aside id="room" hidden>
+<div class="row"><h2>\u0417\u0432\u0443\u043A \u0432 \u0441\u0430\u043B\u043E\u043D\u0435</h2><button id="compare" aria-pressed="false" title="\u0421\u0440\u0430\u0432\u043D\u0438\u0442\u044C \u0441 \u0438\u0441\u0445\u043E\u0434\u043D\u043E\u0439 \u0437\u0430\u043F\u0438\u0441\u044C\u044E">\u0411\u0435\u0437 \u043E\u0431\u0440\u0430\u0431\u043E\u0442\u043A\u0438</button></div>
+<div id="profile"><button id="defaultCab">\u041C\u0435\u0441\u0442\u043E \u0432\u043E\u0434\u0438\u0442\u0435\u043B\u044F</button><button id="customCab">\u041C\u043E\u0439 \u043F\u0440\u0435\u0441\u0435\u0442</button></div>
+<div class="row cap"><span>\u042D\u043A\u0432\u0430\u043B\u0430\u0439\u0437\u0435\u0440</span><span>\u0434\u0411</span></div>
+<div id="bands"></div>
+<div class="cap">\u0410\u043A\u0443\u0441\u0442\u0438\u043A\u0430 \u0441\u0430\u043B\u043E\u043D\u0430</div>
+<div id="parameters"></div>
+<button id="keep">\u0421\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C \u043A\u0430\u043A \u043C\u043E\u0439 \u043F\u0440\u0435\u0441\u0435\u0442</button>
+<div id="feedback" aria-live="polite"></div>
+</aside></div></section></dialog>`;
+    const $ = (s) => shadow.querySelector(s), audio = new window.Audio(), dialog = $("dialog");
+    const layout = document.createElement("style");
+    layout.textContent = `
+    :host{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    #open:active{transform:translateX(-50%) scale(.97)}
+    @media(max-height:700px) {
+      :host([data-panel]) #open {left:auto;right:16px;transform:none}
+    }
+    @media(max-width:840px) and (max-height:700px) {
+      :host([data-panel]) #open {right:8px;font-size:0;gap:0;padding:0 10px}
+      :host([data-panel]) #open kbd{display:none}
+    }
+    #controls,.top,#meter,#list,#bands,#gainText,#clock,#position,#vibration,kbd{direction:ltr}
+    #song,li button:first-child{unicode-bidi:plaintext}
+    #toggle,#back,#next,#close{flex:none}
+    #source{unicode-bidi:plaintext;text-transform:none}
+    #close:focus-visible,#add:focus-visible{outline:2px solid #ff966d;outline-offset:1px}
+    header{direction:ltr}
+    #controls label{min-width:0}
+    #gain{min-width:48px}
+    #trunk h3{direction:ltr;overflow-wrap:anywhere}
+    #room .param>span,#trunk .param>span{overflow-wrap:anywhere}
+    dialog{overflow:auto;overscroll-behavior:contain}
+    #room:dir(rtl) .param input,#trunk:dir(rtl) input{direction:ltr}
+    dialog[dir=rtl] #room{border-left:0;border-right:1px solid #ffffff20;padding-left:0;padding-right:16px}
+    dialog[dir=rtl] #room .cap{letter-spacing:normal}
+    #keys{direction:ltr}
+    #keys span{display:inline-flex;align-items:center;gap:6px;max-width:100%}
+    #list{text-align:start}
+    :host([data-touch]) #open,:host([data-touch]) #open:active{top:var(--edgeT,12px);left:var(--edgeL,12px);bottom:auto;right:auto;transform:none;height:44px;min-width:44px;gap:6px;padding:0 12px;background:#0a0c11af;border-color:#ffffff69}
+    :host([data-touch]) #open kbd,:host([data-touch]) #keys{display:none}
+    :host([data-touch]) dialog{
+      --margin-x:max(var(--edgeL,12px),var(--edgeR,12px));
+      --margin-y:max(var(--edgeT,12px),var(--edgeB,12px));
+      max-width:calc(100vw - 2 * var(--margin-x));max-height:calc(100dvh - 2 * var(--margin-y));
+      touch-action:pan-y;-webkit-overflow-scrolling:touch;
+    }
+    :host([data-touch]) section{padding:0 14px 14px}
+    :host([data-touch]) header{position:sticky;top:0;z-index:3;background:#212224;padding:6px 12px;margin:0 -14px;min-height:54px}
+    :host([data-touch]) button,:host([data-touch]) #sound,:host([data-touch]) #room button{min-height:42px;touch-action:pan-y}
+    :host([data-touch]) #controls button{width:42px}
+    :host([data-touch]) #seek,:host([data-touch]) #gain{height:28px}
+    :host([data-touch]) input[type=range]{touch-action:none}
+    :host([data-touch]) #room .param input,:host([data-touch]) #trunk .param input{height:26px}
+    :host([data-touch]) #room .param,:host([data-touch]) #trunk .param{margin:4px 0}
+    :host([data-touch]) #bands input{width:32px;height:92px}
+    :host([data-touch]) #list{max-height:clamp(100px,28dvh,238px)}
+    @media(max-width:760px){
+      dialog[dir=rtl] #room{padding:0;border:0}
+      .wide .library #add{display:inline-flex}
+      #room .row h2{font-size:16px}
+      #room #compare{min-width:0;max-width:48%}
+      #room .param{grid-template-columns:29% 1fr 25%}
+      #trunk .param{grid-template-columns:30% 1fr 18%}
+      #bands label{min-width:0;font-size:11px}
+      #bands{padding-inline:3px}
+      #song{font-size:18px}
+      #gain{width:82px}
+    }
+    @media(max-width:490px) {
+      #controls{flex-wrap:wrap;justify-content:center;gap:8px}
+      #controls label{margin:0;flex:0 0 100%}
+      #controls #gain{flex:1}
+      #glass{padding:10px 12px;margin:8px 0}
+      #sound{padding-inline:8px}
+      #close{padding:0;width:40px}
+      #vibration{width:34px;flex-shrink:0}
+      .top{font-size:11px;gap:4px;letter-spacing:0}
+    }
+    @media(max-width:375px) {
+      :host([data-touch]) #open {font-size:0;gap:0}
+      #sound svg{display:none}
+      #bands label{font-size:10px}
+    }
+  `;
+    shadow.append(layout);
+    const t = pioneerCopy;
+    const touch = document.documentElement.classList.contains("handheld");
+    host.toggleAttribute("data-touch", touch);
+    let currentLanguage = "", pauseButton;
+    const unitDB = () => northLocale.langCode() === "ru" ? "\u0434\u0411" : "dB";
+    function labels() {
+      const code = northLocale.langCode(), ru = code === "ru";
+      const key = (en, cyr) => ru ? en + " / " + cyr : en;
+      const hint = (id, shortcut) => t(id) + (touch ? "" : " \xB7 " + shortcut);
+      const set = (selector, text) => {
+        const node = Array.from($(selector).childNodes).find((n) => n.nodeType === 3 && n.data.trim());
+        if (node) node.data = text;
+      };
+      currentLanguage = code;
+      dialog.dir = code === "ar" ? "rtl" : "ltr";
+      dialog.setAttribute("aria-label", t("radio"));
+      $("#open").title = hint("open", key("O", "\u0429"));
+      $("#open").setAttribute("aria-label", $("#open").title);
+      if (pauseButton) pauseButton.setAttribute("aria-label", t("radio"));
+      for (const [id, title2, shortcut] of [["close", "close", "Esc"], ["back", "prev", key("[", "\u0425")], ["next", "next", key("]", "\u042A")]]) {
+        const el = $("#" + id);
+        el.title = hint(title2, shortcut);
+        el.setAttribute("aria-label", t(title2));
+      }
+      $("#seek").setAttribute("aria-label", t("seek"));
+      $("#vibration").title = t("rattle");
+      $("#compare").title = t("compare");
+      set("#sound", t("sound"));
+      set("#controls label", t("volume"));
+      set("#trunk h3", t("trunk"));
+      $("#mute").textContent = t("mute");
+      $("#add").textContent = "\uFF0B " + t("add");
+      $("footer").textContent = (touch ? "" : t("drop") + " ") + t("storage");
+      const keys = $("#keys");
+      keys.replaceChildren();
+      for (const [id, ...caps] of [["playPause", key("K", "\u041B")], ["tracks", key("[", "\u0425"), key("]", "\u042A")], ["zoom", key("I", "\u0428")]]) {
+        const group = document.createElement("span");
+        for (const cap of caps) {
+          const kbd = document.createElement("kbd");
+          kbd.textContent = cap;
+          group.append(kbd);
+        }
+        group.append(t(id));
+        keys.append(group);
+      }
+      $("#room h2").textContent = t("cabin");
+      $("#defaultCab").textContent = t("driver");
+      $("#customCab").textContent = t("mine");
+      $("#room .row.cap span:first-child").textContent = t("eq");
+      $("#room .row.cap span:last-child").textContent = unitDB();
+      $("#room .cap:not(.row)").textContent = t("acoustics");
+      $("#keep").textContent = t("save");
+      for (const { id, range, name, help } of slots) {
+        const hz = bands.find((x) => x[0] === id)?.[1];
+        name.textContent = hz ? hz < 1e3 ? hz + (ru ? " \u0413\u0446" : " Hz") : northLocale.localNumber(hz / 1e3) + (ru ? " \u043A\u0413\u0446" : " kHz") : t(id);
+        range.parentElement.title = ru ? help : name.textContent;
+        range.setAttribute("aria-label", range.parentElement.title);
+      }
+      warn2("");
+      applyTuning();
+      rows();
+    }
+    function bindButtons() {
+      if (touch) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.id = "pioneerPause";
+        button.setAttribute("aria-haspopup", "dialog");
+        button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V5l12-2v12m-12 2a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0m12-2a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0"/></svg><span>Pioneer</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+        button.onclick = show;
+        pauseButton = button;
+        document.getElementById("openAudio")?.after(button);
+      }
+      labels();
+    }
+    let list = [], idx = -1, url = "", dirty = () => {
+    }, mode = () => "", busy = () => true, pauseGame = () => {
+    }, focus = false;
+    let muted = false, master = 0.8, ctx, lcd, oldFrame = "", seq = 0, broken = false, toggleMaster = () => {
+    }, fullscreen = () => {
+    };
+    const read = (k, d) => {
+      try {
+        return localStorage.getItem("mvh." + k) ?? d;
+      } catch {
+        return d;
+      }
+    };
+    const save = (k, v) => {
+      try {
+        localStorage.setItem("mvh." + k, v);
+      } catch {
+      }
+    };
+    const items = () => list[idx], playing = () => !audio.paused && !audio.ended;
+    const pad = (x) => String(x).padStart(2, "0"), duration = (t2) => Number.isFinite(t2) ? Math.floor(t2 / 60) + ":" + pad(Math.floor(t2 % 60)) : "0:00";
+    const warn2 = (t2) => {
+      $("#notice").textContent = t2;
+    };
+    const factory = { bass: 2, low: 0.5, mid: 0.5, voice: 1, air: -1, body: 45, space: 32, rear: 24, pan: 0, sub: 35, rattle: 24, threshold: 50 };
+    const bands = [["bass", 80, "lowshelf"], ["low", 250, "peaking"], ["mid", 1e3, "peaking"], ["voice", 3150, "peaking"], ["air", 1e4, "highshelf"]];
+    function createCabin(ac, source) {
+      const sampleRate = ac.sampleRate;
+      const gain = (v = 1) => {
+        const a = ac.createGain();
+        a.gain.value = v;
+        return a;
+      };
+      const filter = (type, hz, q = 0.85) => {
+        const a = ac.createBiquadFilter();
+        a.type = type;
+        a.frequency.value = Math.min(hz, sampleRate * 0.46);
+        a.Q.value = q;
+        return a;
+      };
+      const delay = (ms) => {
+        const a = ac.createDelay(0.05);
+        a.delayTime.value = ms / 1e3;
+        return a;
+      };
+      const wire = (...nodes) => {
+        for (let i = 1; i < nodes.length; i++) nodes[i - 1].connect(nodes[i]);
+        return nodes.at(-1);
+      };
+      const set = (param, v, instant = false) => {
+        if (instant) param.value = v;
+        else param.setTargetAtTime(v, ac.currentTime, 0.018);
+      };
+      const stereo = gain();
+      stereo.channelCount = 2;
+      stereo.channelCountMode = "explicit";
+      const eq = bands.map(([, hz, type]) => filter(type, hz, 1.05));
+      const box = filter("peaking", 116, 1.14);
+      const equalized = wire(stereo, ...eq);
+      const cabin = wire(equalized, filter("highpass", 42, -1), box, filter("lowpass", 15300, -1));
+      const sides = ac.createChannelSplitter(2), pair = ac.createChannelMerger(2);
+      cabin.connect(sides);
+      const front = [], rear = [];
+      for (let i = 0; i < 2; i++) {
+        const channel = gain();
+        sides.connect(channel, i);
+        const near = wire(channel, delay((i ? 1.32 : 0.87 + 0.24) / 0.343), gain());
+        const back = wire(channel, filter("lowpass", 5500, -2), delay((i ? 1.76 : 1.43) / 0.343), gain());
+        front.push(near);
+        rear.push(back);
+        for (const path of [near, back]) {
+          path.connect(pair, 0, i);
+          wire(path, filter("lowpass", 2450, -2), delay(0.41), gain(0.13)).connect(pair, 0, 1 - i);
+        }
+      }
+      const impulse = ac.createBuffer(2, Math.ceil(sampleRate * 0.105), sampleRate);
+      for (let i = 0; i < 2; i++) {
+        const b = impulse.getChannelData(i);
+        const taps = i ? [[2.6, 0.47], [4.8, -0.35], [7.1, 0.29], [11.3, 0.19], [16, -0.12]] : [[1.8, 0.46], [4.1, -0.38], [6.5, 0.27], [9.2, 0.22], [14.5, -0.13]];
+        for (const [ms, v] of taps) b[Math.round(sampleRate * ms / 1e3)] = v;
+        let seed = 2147 + i;
+        for (let j = Math.ceil(sampleRate * 9e-3); j < b.length; j++) {
+          seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
+          b[j] += (seed / 2147483648 - 1) * 0.025 * Math.sqrt(48e3 / sampleRate) * Math.exp(-(j / sampleRate - 9e-3) * 62);
+        }
+      }
+      const ir = ac.createConvolver();
+      ir.normalize = false;
+      ir.buffer = impulse;
+      const reflection = wire(pair, filter("highpass", 155, -2), filter("lowpass", 5400, -3), ir, gain(0));
+      const spatial = gain(), dry = gain(0), bus = gain(), split = ac.createChannelSplitter(2), join = ac.createChannelMerger(2);
+      wire(pair, spatial, bus);
+      reflection.connect(spatial);
+      const mono = gain();
+      mono.channelCount = 1;
+      mono.channelCountMode = "explicit";
+      const woofer = wire(
+        equalized,
+        mono,
+        filter("highpass", 24, -3),
+        filter("lowpass", 84, -3),
+        filter("lowpass", 84, -3),
+        delay(1.86 / 0.343),
+        gain(0)
+      );
+      woofer.connect(spatial);
+      const contact = ac.createWaveShaper();
+      contact.oversample = "2x";
+      contact.curve = Float32Array.from({ length: 4097 }, (_, i) => {
+        const x = i / 2048 - 1, d = Math.abs(x) - (x > 0 ? 0.19 : 0.24);
+        if (d <= 0) return 0;
+        const hit = 1 - Math.exp(-d * 36);
+        return Math.sign(x) * hit * hit * (0.36 + 0.64 * Math.exp(-d * 11));
+      });
+      const sensitivity = gain(0), pressure = gain(0), trim = gain(0);
+      const vibrations = wire(woofer, pressure, sensitivity, contact, filter("highpass", 204, -4), trim);
+      const shelf = ac.createChannelMerger(2);
+      for (let i = 0; i < 2; i++) {
+        const side = wire(vibrations, delay(i ? 2.45 : 1.55));
+        wire(side, filter("bandpass", i ? 324 : 261, 4.7), gain(0.8)).connect(shelf, 0, i);
+        wire(side, filter("bandpass", i ? 673 : 557, 7.3), gain(0.59)).connect(shelf, 0, i);
+        wire(side, filter("bandpass", i ? 1250 : 1090, 9), gain(0.34)).connect(shelf, 0, i);
+      }
+      const shake = ac.createAnalyser();
+      shake.fftSize = 1024;
+      vibrations.connect(shake);
+      shelf.connect(spatial);
+      const impactData = new Float32Array(shake.fftSize);
+      let impact = 0;
+      function impactLevel() {
+        shake.getFloatTimeDomainData(impactData);
+        let max = 0;
+        for (let i = 0; i < impactData.length; i++) max = Math.max(max, Math.abs(impactData[i]));
+        impact = Math.max(impact * 0.65, Math.min(1, max * 10));
+        return impact;
+      }
+      wire(stereo, dry, bus);
+      bus.connect(split);
+      const balance = [gain(), gain()];
+      balance.forEach((g, i) => {
+        split.connect(g, i);
+        g.connect(join, 0, i);
+      });
+      const ceiling = ac.createWaveShaper();
+      ceiling.curve = Float32Array.from({ length: 8193 }, (_, i) => {
+        const x = i / 2048 - 2, a = Math.abs(x);
+        return a < 0.78 ? x : Math.sign(x) * (0.78 + 0.2 * Math.tanh((a - 0.78) / 0.2));
+      });
+      const output = gain(0), channels = ac.createChannelSplitter(2), dest = ac.createChannelMerger(2);
+      wire(join, output, ceiling, channels);
+      const probes = [ac.createAnalyser(), ac.createAnalyser()];
+      for (let i = 0; i < 2; i++) {
+        const a = probes[i];
+        a.fftSize = 2048;
+        channels.connect(a, i);
+        a.connect(dest, 0, i);
+      }
+      dest.connect(ac.destination);
+      source.connect(stereo);
+      const samples = new Float32Array(2048);
+      let envelope = 0, stamp = 0, peakHold = 0, holdUntil = 0;
+      function level(now, active) {
+        if (!active || ac.state !== "running") {
+          envelope = peakHold = holdUntil = 0;
+          stamp = now;
+          return [0, 0];
+        }
+        let energy = 0, peak = 0;
+        for (const a of probes) {
+          a.getFloatTimeDomainData(samples);
+          for (let i = 0; i < samples.length; i++) {
+            const x = samples[i];
+            energy += x * x;
+            peak = Math.max(peak, Math.abs(x));
+          }
+        }
+        const rms = Math.sqrt(energy / (2 * samples.length)), amp = 0.68 * rms + 0.32 * peak;
+        const dt = Math.max(1e-3, Math.min(0.1, (now - stamp) / 1e3));
+        stamp = now;
+        const goal = amp < 5e-4 ? 0 : Math.min(1, Math.pow(amp / 0.37, 0.54));
+        envelope += (goal - envelope) * (1 - Math.exp(-dt / (goal > envelope ? 0.017 : 0.098)));
+        if (envelope > peakHold) {
+          peakHold = envelope;
+          holdUntil = now + 120;
+        } else if (now > holdUntil) peakHold = Math.max(envelope, peakHold - dt * 1.35);
+        return [Math.round(envelope * 28), Math.round(peakHold * 28)];
+      }
+      return {
+        ac,
+        level,
+        impactLevel,
+        volume(value, instant = false) {
+          set(output.gain, value * 0.5, instant);
+          set(pressure.gain, value, instant);
+        },
+        tune(p, bypass, instant = false) {
+          eq.forEach((node, i) => set(node.gain, p[bands[i][0]], instant));
+          set(box.gain, p.body * 0.055, instant);
+          set(woofer.gain, -1.69 * p.sub / 100, instant);
+          set(sensitivity.gain, 2.52 * Math.pow(6, (50 - p.threshold) / 100), instant);
+          set(trim.gain, p.rattle * 0.0175, instant);
+          const fade = p.rear * 0.01;
+          for (let i = 0; i < 2; i++) {
+            set(front[i].gain, (i ? 0.91 : 0.98) * Math.cos(fade * Math.PI / 2), instant);
+            set(rear[i].gain, (i ? 0.87 : 0.94) * Math.sin(fade * Math.PI / 2) * (0.54 + 0.46 * fade), instant);
+            const cut = Math.max(0, (i ? -p.pan : p.pan) / 100);
+            set(balance[i].gain, bypass ? 1 : Math.cos(cut * Math.PI / 2), instant);
+          }
+          set(reflection.gain, p.space * 85e-4, instant);
+          set(spatial.gain, bypass ? 0 : 0.977, instant);
+          set(dry.gain, bypass ? 1 : 0, instant);
+        }
+      };
+    }
+    let engine = null, settings = { ...factory }, unprocessed = false, volume = 0.36;
+    function enableAudio() {
+      if (!engine) {
+        const ac = new window.AudioContext({ latencyHint: "interactive" });
+        const input = ac.createGain();
+        try {
+          const graph = createCabin(ac, input);
+          graph.tune(settings, unprocessed, true);
+          graph.volume(muted ? 0 : volume, true);
+          ac.createMediaElementSource(audio).connect(input);
+          engine = graph;
+          audio.volume = 1;
+          audio.muted = false;
+        } catch (err) {
+          ac.close();
+          throw err;
+        }
+      }
+      if (engine.ac.state === "suspended") engine.ac.resume().catch(() => warn2(t("resume")));
+    }
+    const bar = { value: 0 }, crest = { value: 0 };
+    let timer = 0;
+    function refreshLevel() {
+      timer = 0;
+      const [n, h] = engine ? engine.level(performance.now(), playing() && !muted && volume > 0) : [0, 0];
+      if (dialog.open && !$("#trunk").hidden) {
+        const shake = engine && playing() && !muted && !unprocessed && volume > 0 && settings.sub && settings.rattle ? engine.impactLevel() : 0;
+        $("#vibration i").style.transform = "scaleX(" + shake.toFixed(2) + ")";
+      }
+      if (n !== bar.value || h !== crest.value) {
+        bar.value = n;
+        crest.value = h;
+        if (mode() === "run") dirty();
+        if (dialog.open) showLevel(n, h);
+      }
+      if (playing() && !document.hidden) timer = setTimeout(refreshLevel, 33);
+    }
+    function wakeLevel() {
+      clearTimeout(timer);
+      refreshLevel();
+    }
+    audio.addEventListener("playing", wakeLevel);
+    audio.addEventListener("pause", wakeLevel);
+    document.addEventListener("visibilitychange", wakeLevel);
+    function linkLevel(material) {
+      material.onBeforeCompile = (shader) => {
+        shader.uniforms.uVUMain = bar;
+        shader.uniforms.uVUHold = crest;
+        const marker = "#include <emissivemap_fragment>";
+        shader.fragmentShader = "uniform float uVUMain;\nuniform float uVUHold;\n" + shader.fragmentShader.replace(marker, marker + "\nvec2 mvh=vec2(vEmissiveMapUv.x*1344.,(1.-vEmissiveMapUv.y)*320.);\nfloat strip=mvh.x-180.+.14*(mvh.y-202.);\nif(mvh.y>28. && mvh.y<81. && strip>=-2. && strip<448.){\nfloat segment=floor((strip+2.)/16.)+1.;\nif(segment>uVUMain && abs(segment-uVUHold)>.4)totalEmissiveRadiance=max(totalEmissiveRadiance*.044,vec3(.0036,.005,.0075));\n}\n");
+      };
+      material.customProgramCacheKey = () => "mvh-level-v1";
+    }
+    const lights = Array.from({ length: 28 }, () => $("#meter").appendChild(document.createElement("i")));
+    function showLevel(n, h) {
+      for (let i = 0; i < lights.length; i++) {
+        const c = i < n ? "lit" : i + 1 === h ? "hold" : "";
+        if (lights[i].className !== c) lights[i].className = c;
+      }
+    }
+    const slots = [], presetKey = "mvh.sound.driver.v1";
+    let saved = null;
+    function slider(id, title2, lower, upper, step2, format, vertical, help) {
+      const row = document.createElement("label"), name = document.createElement("span"), range = document.createElement("input"), out = document.createElement("output");
+      row.className = vertical ? "band" : "param";
+      row.title = help;
+      name.textContent = title2;
+      Object.assign(range, { id: "tune-" + id, type: "range", min: lower, max: upper, step: step2 });
+      range.setAttribute("aria-label", help);
+      if (vertical) range.setAttribute("aria-orientation", "vertical");
+      row.append(...vertical ? [out, range, name] : [name, range, out]);
+      $(vertical ? "#bands" : ["sub", "rattle", "threshold"].includes(id) ? "#trunk" : "#parameters").append(row);
+      slots.push({ id, range, out, format, lower, upper, name, help });
+      range.oninput = () => {
+        settings[id] = Number(range.value);
+        unprocessed = false;
+        applyTuning();
+      };
+      range.ondblclick = () => {
+        settings[id] = vertical ? 0 : factory[id];
+        unprocessed = false;
+        applyTuning();
+      };
+    }
+    const tones = ["\u0413\u043B\u0443\u0431\u043E\u043A\u0438\u0439 \u0431\u0430\u0441", "\u0422\u0435\u043F\u043B\u043E\u0442\u0430 \u0438 \u043D\u0438\u0436\u043D\u044F\u044F \u0441\u0435\u0440\u0435\u0434\u0438\u043D\u0430", "\u0421\u0435\u0440\u0435\u0434\u0438\u043D\u0430", "\u0420\u0430\u0437\u0431\u043E\u0440\u0447\u0438\u0432\u043E\u0441\u0442\u044C \u0432\u043E\u043A\u0430\u043B\u0430", "\u0412\u0435\u0440\u0445\u043D\u0438\u0435 \u0447\u0430\u0441\u0442\u043E\u0442\u044B"];
+    bands.forEach(([id, hz], i) => {
+      const label = hz < 1e3 ? hz + " \u0413\u0446" : (hz / 1e3).toLocaleString("ru-RU") + " \u043A\u0413\u0446";
+      slider(id, label, -9, 9, 0.5, (n) => (n > 0 ? "+" : "") + northLocale.localNumber(n), true, label + " \xB7 " + tones[i]);
+    });
+    slider("body", "\u0420\u0435\u0437\u043E\u043D\u0430\u043D\u0441", 0, 100, 1, (x) => x + "%", false, "\u0423\u0441\u0438\u043B\u0435\u043D\u0438\u0435 \u043D\u0438\u0437\u043A\u0438\u0445 \u0447\u0430\u0441\u0442\u043E\u0442 \u0432 \u0441\u0430\u043B\u043E\u043D\u0435");
+    slider("space", "\u041E\u0442\u0440\u0430\u0436\u0435\u043D\u0438\u044F", 0, 100, 1, (x) => x + "%", false, "\u041A\u043E\u0440\u043E\u0442\u043A\u0438\u0435 \u043E\u0442\u0440\u0430\u0436\u0435\u043D\u0438\u044F \u043E\u0442 \u0441\u0442\u0451\u043A\u043E\u043B, \u0434\u0432\u0435\u0440\u0435\u0439 \u0438 \u043A\u0440\u044B\u0448\u0438");
+    slider("rear", "\u041F\u0435\u0440\u0435\u0434 / \u0437\u0430\u0434", 0, 100, 1, (x) => 100 - x + " / " + x, false, "\u0421\u043B\u0435\u0432\u0430 \u043F\u0435\u0440\u0435\u0434\u043D\u0438\u0435 \u0434\u0438\u043D\u0430\u043C\u0438\u043A\u0438, \u0441\u043F\u0440\u0430\u0432\u0430 \u0437\u0430\u0434\u043D\u0438\u0435");
+    slider("pan", "\u0411\u0430\u043B\u0430\u043D\u0441", -100, 100, 1, (x) => x ? t(x < 0 ? "left" : "right") + " " + Math.abs(x) : t("center"), false, "\u0411\u0430\u043B\u0430\u043D\u0441 \u043C\u0435\u0436\u0434\u0443 \u043B\u0435\u0432\u043E\u0439 \u0438 \u043F\u0440\u0430\u0432\u043E\u0439 \u0441\u0442\u043E\u0440\u043E\u043D\u043E\u0439");
+    slider("sub", "\u041C\u043E\u0449\u043D\u043E\u0441\u0442\u044C", 0, 100, 1, (x) => x ? x + "%" : t("off"), false, "\u0413\u0440\u043E\u043C\u043A\u043E\u0441\u0442\u044C \u0441\u0430\u0431\u0432\u0443\u0444\u0435\u0440\u0430 \u0432 \u0431\u0430\u0433\u0430\u0436\u043D\u0438\u043A\u0435. \u041D\u043E\u043B\u044C \u043E\u0442\u043A\u043B\u044E\u0447\u0430\u0435\u0442 \u0438 \u0434\u0440\u0435\u0431\u0435\u0437\u0433.");
+    slider("rattle", "\u0414\u0440\u0435\u0431\u0435\u0437\u0433", 0, 100, 1, (x) => x ? x + "%" : t("off"), false, "\u0414\u0440\u0435\u0431\u0435\u0437\u0433 \u043E\u0431\u0448\u0438\u0432\u043A\u0438 \u0438 \u0437\u0430\u0434\u043D\u0435\u0439 \u043F\u043E\u043B\u043A\u0438 \u043D\u0430 \u0441\u0438\u043B\u044C\u043D\u044B\u0445 \u0431\u0430\u0441\u0430\u0445");
+    slider("threshold", "\u041F\u043E\u0440\u043E\u0433", 0, 100, 1, (x) => x + "%", false, "\u0427\u0435\u043C \u0432\u044B\u0448\u0435 \u043F\u043E\u0440\u043E\u0433, \u0442\u0435\u043C \u0441\u0438\u043B\u044C\u043D\u0435\u0435 \u0434\u043E\u043B\u0436\u0435\u043D \u0431\u044B\u0442\u044C \u0431\u0430\u0441 \u0434\u043B\u044F \u0434\u0440\u0435\u0431\u0435\u0437\u0433\u0430");
+    const same = (p) => p && slots.every(({ id }) => p[id] === settings[id]);
+    function applyTuning(message = "") {
+      for (const { id, range, out, format } of slots) {
+        range.value = settings[id];
+        out.textContent = format(settings[id]);
+        range.setAttribute("aria-valuetext", out.textContent + (range.parentElement.className === "band" ? " " + unitDB() : ""));
+      }
+      $("#tune-rattle").disabled = settings.sub === 0;
+      $("#tune-threshold").disabled = !settings.sub || !settings.rattle;
+      if (!settings.sub || !settings.rattle || unprocessed) $("#vibration i").style.transform = "scaleX(0)";
+      engine?.tune(settings, unprocessed);
+      const mine = !!same(saved), base = Boolean(same(factory));
+      $("#defaultCab").setAttribute("aria-pressed", String(base && !mine && !unprocessed));
+      $("#customCab").disabled = !saved;
+      $("#customCab").setAttribute("aria-pressed", String(mine && !unprocessed));
+      $("#compare").setAttribute("aria-pressed", String(unprocessed));
+      $("#compare").textContent = t(unprocessed ? "restore" : "compare");
+      $("#keep").disabled = unprocessed;
+      const hint = $("#feedback");
+      hint.classList.toggle("ok", mine && !unprocessed);
+      hint.textContent = message || t(unprocessed ? "original" : mine ? "active" : !saved && base ? "live" : "keep");
+    }
+    try {
+      const candidate = JSON.parse(localStorage.getItem(presetKey));
+      if (candidate) for (const id of ["sub", "rattle", "threshold"]) candidate[id] ??= factory[id];
+      if (candidate && slots.every(({ id, lower, upper }) => Number.isFinite(candidate[id]) && candidate[id] >= lower && candidate[id] <= upper)) {
+        saved = { ...candidate };
+        settings = { ...saved };
+      }
+    } catch {
+    }
+    $("#defaultCab").onclick = () => {
+      settings = { ...factory };
+      unprocessed = false;
+      applyTuning();
+    };
+    $("#customCab").onclick = () => {
+      if (saved) {
+        settings = { ...saved };
+        unprocessed = false;
+        applyTuning();
+      }
+    };
+    $("#compare").onclick = () => {
+      unprocessed = !unprocessed;
+      applyTuning();
+    };
+    $("#keep").onclick = () => {
+      try {
+        const data = JSON.stringify(settings);
+        localStorage.setItem(presetKey, data);
+        if (localStorage.getItem(presetKey) !== data) throw Error("Preset storage failed");
+        saved = { ...settings };
+        applyTuning(t("saved"));
+      } catch {
+        applyTuning(t("temporary"));
+      }
+    };
+    $("#sound").onclick = () => {
+      const expand = $("#room").hidden;
+      $("#trunk").hidden = !expand;
+      $("#room").hidden = !expand;
+      dialog.classList.toggle("wide", expand);
+      $("#sound").setAttribute("aria-expanded", String(expand));
+      dialog.scrollTop = 0;
+      if (!expand && unprocessed) {
+        unprocessed = false;
+        applyTuning();
+      }
+    };
+    dialog.addEventListener("close", () => {
+      if (unprocessed) {
+        unprocessed = false;
+        applyTuning();
+      }
+    });
+    applyTuning();
+    $("#gain").value = read("volume", "45");
+    function mix(m, v) {
+      const prev = muted ? 0 : volume;
+      muted = !!m;
+      master = Math.max(0, Math.min(1, Number(v || 0) / 100));
+      volume = master * Number($("#gain").value) / 100;
+      if (engine) {
+        if (prev !== (muted ? 0 : volume)) engine.volume(muted ? 0 : volume);
+      } else {
+        audio.muted = muted;
+        audio.volume = volume;
+      }
+      const pct = $("#gain").value + "%";
+      if ($("#gainText").textContent !== pct) $("#gainText").textContent = pct;
+      if ($("#mute").hidden !== (!muted && master !== 0)) $("#mute").hidden = !muted && master !== 0;
+    }
+    $("#gain").oninput = () => {
+      save("volume", $("#gain").value);
+      mix(muted, master * 100);
+    };
+    const db = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open("PioneerLocal", 1);
+        req.onupgradeneeded = () => req.result.createObjectStore("tracks", { keyPath: "id" });
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = req.onblocked = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+    async function storage(op, value) {
+      const base = await db;
+      if (!base) throw Error("Storage unavailable");
+      return new Promise((ok, no) => {
+        const tx = base.transaction("tracks", op === "getAll" ? "readonly" : "readwrite");
+        const table = tx.objectStore("tracks"), req = op === "getAll" ? table.getAll() : table[op](value);
+        tx.oncomplete = () => ok(req.result);
+        tx.onabort = tx.onerror = () => no(tx.error);
+      });
+    }
+    async function title(file) {
+      const fallback = file.name.replace(/\.[^.]+$/, "").replace(/_/g, " ").trim() || file.name;
+      if (!/\.mp3$/i.test(file.name)) return fallback;
+      try {
+        const b = new Uint8Array(await file.slice(0, 524288).arrayBuffer()), n = (at, count = 4, sync = false) => {
+          let x = 0;
+          for (let i = 0; i < count; i++) x = x * (sync ? 128 : 256) + b[at + i];
+          return x;
+        };
+        if (n(0, 3) !== 4801587 || ![3, 4].includes(b[3])) return fallback;
+        let p = 10, limit = Math.min(n(6, 4, true) + 10, b.length), fields = {};
+        if (b[5] & 64) p += n(p, 4, b[3] === 4) + (b[3] === 3 ? 4 : 0);
+        while (p + 10 <= limit && b[p]) {
+          const id = String.fromCharCode(...b.slice(p, p + 4)), len = n(p + 4, 4, b[3] === 4);
+          p += 10;
+          if (!len || p + len > limit) break;
+          if ((id === "TIT2" || id === "TPE1") && len < 8192) {
+            const codec = ["windows-1252", b[p + 1] === 254 ? "utf-16be" : "utf-16le", "utf-16be", "utf-8"][b[p]];
+            fields[id] = new TextDecoder(codec).decode(b.slice(p + 1, p + len)).split("\0")[0].trim();
+          }
+          p += len;
+        }
+        return fields.TIT2 ? [fields.TPE1, fields.TIT2].filter(Boolean).join(" \u2014 ").slice(0, 250) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+    function progress() {
+      const t2 = audio.currentTime, len = audio.duration;
+      $("#clock").textContent = duration(t2) + " / " + duration(len);
+      $("#seek").disabled = !(len > 0);
+      $("#seek").value = len ? Math.round(t2 / len * 1e3) : 0;
+    }
+    function status() {
+      $("#song").textContent = items()?.name || t("empty");
+      $("#position").textContent = items() ? pad(idx + 1) + " / " + pad(list.length) : "USB";
+      $("#toggle").innerHTML = playing() ? '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M6 3l15 9-15 9z"/></svg>';
+      $("#toggle").title = t(playing() ? "pause" : "play") + (touch ? "" : " \xB7 K");
+      $("#toggle").setAttribute("aria-label", $("#toggle").title);
+      $("#back").disabled = $("#next").disabled = !items();
+      $("#source").textContent = t(broken ? "error" : playing() ? "playing" : items() ? "pause" : "library");
+      $("#list").querySelectorAll("li").forEach((el, i) => el.classList.toggle("active", i === idx));
+      progress();
+      oldFrame = "";
+      draw();
+    }
+    function rows() {
+      const target = $("#list");
+      target.replaceChildren();
+      list.forEach((track, i) => {
+        const row = document.createElement("li"), song = document.createElement("button"), remove = document.createElement("button");
+        song.textContent = track.name;
+        song.title = track.name;
+        song.dataset.index = pad(i + 1);
+        song.onclick = () => i === idx ? toggle() : select(i, true);
+        remove.textContent = "\xD7";
+        remove.title = t("remove");
+        remove.setAttribute("aria-label", remove.title + " \u2014 " + track.name);
+        remove.onclick = () => {
+          const was = playing();
+          list.splice(i, 1);
+          if (i === idx) select(Math.min(i, list.length - 1), was);
+          else if (i < idx) idx--;
+          rows();
+          storage("delete", track.id).catch(() => warn2(t("playlistError")));
+        };
+        row.append(song, remove);
+        target.append(row);
+      });
+      status();
+    }
+    function fail() {
+      if (!items()) return;
+      broken = true;
+      warn2(t("badFile", items().name));
+      status();
+    }
+    async function play() {
+      if (!items()) return $("#files").click();
+      const ticket = seq;
+      try {
+        enableAudio();
+      } catch (err) {
+        console.error("Pioneer audio", err);
+        warn2(t("fallback"));
+      }
+      try {
+        window.pioneer.stopEntry?.();
+        await audio.play();
+      } catch (e) {
+        if (ticket === seq && e.name !== "AbortError") fail();
+      }
+    }
+    function select(i, go) {
+      seq++;
+      audio.pause();
+      broken = false;
+      warn2("");
+      if (url) {
+        URL.revokeObjectURL(url);
+        url = "";
+      }
+      idx = i;
+      if (items()) {
+        url = URL.createObjectURL(items().file);
+        audio.src = url;
+        save("current", items().id);
+        if (go) play();
+      } else {
+        audio.removeAttribute("src");
+        audio.load();
+      }
+      status();
+    }
+    function toggle() {
+      if (playing()) audio.pause();
+      else if (broken) select(idx, true);
+      else play();
+    }
+    function step(delta) {
+      if (list.length) select((idx + delta + list.length) % list.length, true);
+    }
+    audio.onended = () => step(1);
+    audio.onplay = audio.onpause = audio.onloadedmetadata = status;
+    audio.onerror = () => {
+      if (url && audio.src === url) fail();
+    };
+    audio.ontimeupdate = progress;
+    $("#seek").oninput = () => {
+      if (audio.duration) audio.currentTime = audio.duration * $("#seek").value / 1e3;
+      progress();
+    };
+    $("#toggle").onclick = toggle;
+    $("#next").onclick = () => step(1);
+    $("#back").onclick = () => step(-1);
+    $("#add").onclick = () => $("#files").click();
+    const ready = storage("getAll").then((saved2) => {
+      list = saved2.sort((a, b) => a.order - b.order);
+      if (list.length) select(Math.max(0, list.findIndex((t2) => t2.id === read("current", ""))), false);
+      rows();
+    }).catch(() => {
+      rows();
+      warn2(t("session"));
+    });
+    async function add(files) {
+      await ready;
+      const valid = Array.from(files).filter((f) => f.size > 0 && (/\.(mp3|wav|flac|m4a|ogg|opus|aac|webm|oga)$/i.test(f.name) || f.type.startsWith("audio/")));
+      if (!valid.length) return warn2(t("choose"));
+      let first = -1, lost = false;
+      $("#add").disabled = true;
+      for (const file of valid) {
+        const id = file.name + "|" + file.size + "|" + file.lastModified;
+        if (list.some((x) => x.id === id)) continue;
+        const item = { id, name: await title(file), file, order: Math.max(Date.now(), (list.at(-1)?.order || 0) + 1) };
+        list.push(item);
+        if (first === -1) {
+          first = list.length - 1;
+          rows();
+          if (!playing()) select(first, true);
+        }
+        try {
+          await storage("put", item);
+        } catch {
+          lost = true;
+        }
+      }
+      rows();
+      $("#add").disabled = false;
+      if (lost) warn2(t("noSpace"));
+      else if (first < 0) warn2(t("duplicate"));
+    }
+    $("#files").onchange = (e) => {
+      const files = Array.from(e.target.files);
+      e.target.value = "";
+      if (files.length) add(files);
+    };
+    for (const type of ["dragover", "drop"]) window.addEventListener(type, (e) => {
+      e.preventDefault();
+      if (type === "drop" && e.dataTransfer.files.length) {
+        if (!dialog.open) show();
+        if (dialog.open) add(e.dataTransfer.files);
+      }
+    });
+    const glyphs = {
+      " ": [0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "-": [0, 0, 0, 0, 31, 0, 0, 0, 0],
+      "0": [14, 17, 17, 19, 21, 25, 17, 17, 14],
+      "1": [4, 12, 4, 4, 4, 4, 4, 4, 14],
+      "2": [14, 17, 1, 1, 2, 4, 8, 16, 31],
+      "3": [30, 1, 1, 1, 14, 1, 1, 1, 30],
+      "4": [2, 6, 10, 18, 18, 31, 2, 2, 2],
+      "5": [31, 16, 16, 16, 30, 1, 1, 1, 30],
+      "6": [14, 16, 16, 16, 30, 17, 17, 17, 14],
+      "7": [31, 1, 1, 2, 2, 4, 4, 8, 8],
+      "8": [14, 17, 17, 17, 14, 17, 17, 17, 14],
+      "9": [14, 17, 17, 17, 15, 1, 1, 1, 14],
+      A: [14, 17, 17, 17, 31, 17, 17, 17, 17],
+      B: [30, 9, 9, 9, 14, 9, 9, 9, 30],
+      C: [15, 16, 16, 16, 16, 16, 16, 16, 15],
+      D: [30, 9, 9, 9, 9, 9, 9, 9, 30],
+      E: [15, 16, 16, 16, 31, 16, 16, 16, 15],
+      F: [15, 16, 16, 16, 31, 16, 16, 16, 16],
+      G: [15, 16, 16, 16, 23, 17, 17, 17, 15],
+      H: [17, 17, 17, 17, 31, 17, 17, 17, 17],
+      I: [14, 4, 4, 4, 4, 4, 4, 4, 14],
+      J: [7, 2, 2, 2, 2, 2, 2, 18, 12],
+      K: [17, 17, 18, 20, 24, 20, 18, 17, 17],
+      L: [16, 16, 16, 16, 16, 16, 16, 16, 15],
+      M: [17, 27, 27, 21, 21, 17, 17, 17, 17],
+      N: [17, 25, 25, 21, 21, 19, 19, 17, 17],
+      O: [14, 17, 17, 17, 17, 17, 17, 17, 14],
+      P: [30, 17, 17, 17, 30, 16, 16, 16, 16],
+      Q: [14, 17, 17, 17, 17, 17, 21, 18, 13],
+      R: [30, 17, 17, 17, 30, 18, 18, 17, 17],
+      S: [15, 16, 16, 16, 14, 1, 1, 1, 30],
+      T: [31, 4, 4, 4, 4, 4, 4, 4, 4],
+      U: [17, 17, 17, 17, 17, 17, 17, 17, 14],
+      V: [17, 17, 17, 17, 17, 10, 10, 4, 4],
+      W: [17, 17, 17, 17, 21, 21, 21, 27, 17],
+      X: [17, 17, 10, 10, 4, 10, 10, 17, 17],
+      Y: [17, 17, 17, 10, 4, 4, 4, 4, 4],
+      Z: [31, 1, 1, 2, 4, 8, 16, 16, 31],
+      \u0411: [31, 16, 16, 16, 30, 17, 17, 17, 30],
+      \u0412: [30, 17, 17, 17, 30, 17, 17, 17, 30],
+      \u0413: [31, 16, 16, 16, 16, 16, 16, 16, 16],
+      \u0414: [7, 9, 9, 9, 9, 9, 9, 31, 17],
+      \u0401: [10, 0, 31, 16, 30, 16, 16, 16, 31],
+      \u0416: [21, 21, 21, 14, 4, 14, 21, 21, 21],
+      \u0417: [30, 1, 1, 1, 14, 1, 1, 1, 30],
+      \u0418: [17, 17, 19, 19, 21, 25, 25, 17, 17],
+      \u0419: [10, 4, 17, 19, 19, 21, 25, 25, 17],
+      \u041B: [7, 9, 9, 9, 9, 9, 9, 9, 17],
+      \u041F: [31, 17, 17, 17, 17, 17, 17, 17, 17],
+      \u0423: [17, 17, 17, 17, 15, 1, 1, 1, 30],
+      \u0424: [4, 14, 21, 21, 21, 21, 14, 4, 4],
+      \u0426: [18, 18, 18, 18, 18, 18, 18, 31, 1],
+      \u0427: [17, 17, 17, 17, 15, 1, 1, 1, 1],
+      \u0428: [21, 21, 21, 21, 21, 21, 21, 21, 31],
+      \u0429: [21, 21, 21, 21, 21, 21, 21, 31, 1],
+      \u042A: [24, 8, 8, 8, 14, 9, 9, 9, 14],
+      \u042B: [17, 17, 17, 17, 25, 21, 21, 21, 25],
+      \u042C: [16, 16, 16, 16, 30, 17, 17, 17, 30],
+      \u042D: [30, 1, 1, 1, 15, 1, 1, 1, 30],
+      \u042E: [18, 21, 21, 21, 29, 21, 21, 21, 18],
+      \u042F: [15, 17, 17, 17, 15, 5, 9, 17, 17],
+      ".": [0, 0, 0, 0, 0, 0, 0, 0, 4],
+      ",": [0, 0, 0, 0, 0, 0, 0, 4, 8],
+      ":": [0, 0, 4, 0, 0, 0, 4, 0, 0],
+      "/": [1, 1, 2, 2, 4, 8, 8, 16, 16],
+      "!": [4, 4, 4, 4, 4, 4, 0, 0, 4],
+      "?": [14, 17, 1, 2, 4, 4, 0, 0, 4],
+      "+": [0, 0, 4, 4, 31, 4, 4, 0, 0],
+      "&": [12, 18, 18, 12, 8, 21, 18, 18, 13],
+      "'": [4, 4, 8, 0, 0, 0, 0, 0, 0],
+      "(": [2, 4, 8, 8, 8, 8, 8, 4, 2],
+      ")": [8, 4, 2, 2, 2, 2, 2, 4, 8],
+      "_": [0, 0, 0, 0, 0, 0, 0, 0, 31],
+      "#": [0, 10, 10, 31, 10, 31, 10, 10, 0],
+      '"': [10, 10, 10, 0, 0, 0, 0, 0, 0]
+    };
+    for (const [a, b] of Object.entries({ \u0410: "A", \u0415: "E", \u041A: "K", \u041C: "M", \u041D: "H", \u041E: "O", \u0420: "P", \u0421: "C", \u0422: "T", \u0425: "X", \u0406: "I", "[": "(", "]": ")", "\u2014": "-", "\u2013": "-", "\u2019": "'", "\xB7": "." })) glyphs[a] = glyphs[b];
+    let start = 0, lastText = "", letters = [], movieFace = null, seekRevision = 0;
+    audio.addEventListener("seeking", () => seekRevision++);
+    const onColor = "#e1ecf5";
+    function draw() {
+      if (!ctx) return;
+      const message = movieFace?.message ?? (broken ? "FILE ERROR" : items()?.name?.toUpperCase() || "--FRONT  USB--");
+      const on = movieFace?.on ?? playing(), off = movieFace?.off ?? muted;
+      const now = performance.now();
+      if (lastText !== message) {
+        lastText = message;
+        start = now;
+        letters = Array.from(message.normalize("NFC")).map((c) => glyphs[c] || glyphs[c.normalize("NFD")[0]] || glyphs["?"]);
+      }
+      const wide = letters.length > 14;
+      const cycle = (letters.length + 3) * 340 + 1450;
+      const offset = movieFace?.offset ?? (wide ? Math.floor(Math.max(0, (now - start) % cycle - 1450) / 340) : 0);
+      const key = [message, offset, on, off].join("|");
+      if (key === oldFrame) return;
+      oldFrame = key;
+      ctx.fillStyle = "#0c1015";
+      ctx.fillRect(0, 0, 1344, 320);
+      ctx.save();
+      ctx.translate(672, 202);
+      ctx.transform(1, 0, -0.14, 1, 0, 0);
+      ctx.fillStyle = onColor;
+      ctx.beginPath();
+      for (let i = 0; i < Math.min(14, letters.length); i++) {
+        const rows2 = letters[(offset + i) % (letters.length + 3)];
+        if (!rows2) continue;
+        const pos = (i - (Math.min(14, letters.length) - 1) / 2) * 91;
+        for (let y = 0; y < 9; y++) for (let x = 0; x < 5; x++) {
+          if (!(rows2[y] & 16 >> x)) continue;
+          const u = pos + (x - 2) * 15.2, v = (y - 4) * 19.5;
+          const h = 4.8, k = 6.05;
+          ctx.moveTo(u - h + 1, v - k);
+          ctx.lineTo(u + h, v - k);
+          ctx.lineTo(u + h, v + k - 1.6);
+          ctx.lineTo(u + h - 1.6, v + k);
+          ctx.lineTo(u - h, v + k);
+          ctx.lineTo(u - h, v - k + 1);
+          ctx.closePath();
+        }
+      }
+      ctx.fill();
+      ctx.translate(0, -146);
+      for (let y = 0; y < 3; y++) for (let x = 0; x < 26 + y; x++) {
+        ctx.fillStyle = onColor;
+        ctx.fillRect(-492 + x * 16, y * 16 - 23, 10.5, 10.5);
+      }
+      ctx.fillStyle = onColor;
+      if ((movieFace?.loaded ?? !!items()) && !on) {
+        ctx.fillRect(-598, -17, 13, 35);
+        ctx.fillRect(-574, -17, 13, 35);
+      } else if (on) {
+        ctx.beginPath();
+        ctx.moveTo(-596, -18);
+        ctx.lineTo(-559, 0);
+        ctx.lineTo(-596, 18);
+        ctx.fill();
+      }
+      ctx.fillRect(222, -19, 141, 42);
+      ctx.fillStyle = "#000";
+      ctx.font = "900 41px Arial";
+      ctx.textBaseline = "middle";
+      ctx.fillText(off ? "MUTE" : "S.Rtrv", 228, 4, 126);
+      ctx.strokeStyle = onColor;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(449, -12);
+      ctx.lineTo(502, -12);
+      ctx.lineTo(492, -22);
+      ctx.moveTo(506, 9);
+      ctx.lineTo(453, 9);
+      ctx.lineTo(463, 19);
+      ctx.stroke();
+      ctx.globalAlpha = 0.35;
+      ctx.beginPath();
+      ctx.moveTo(530, -17);
+      ctx.lineTo(545, -17);
+      ctx.lineTo(574, 15);
+      ctx.lineTo(588, 15);
+      ctx.moveTo(530, 15);
+      ctx.lineTo(545, 15);
+      ctx.lineTo(574, -17);
+      ctx.lineTo(588, -17);
+      ctx.stroke();
+      ctx.restore();
+      lcd.needsUpdate = true;
+      if (mode() === "run" || focus) dirty();
+    }
+    function release() {
+      if (focus) {
+        focus = false;
+        dirty();
+      }
+    }
+    function show() {
+      if (dialog.open) {
+        dialog.close();
+        return;
+      }
+      if (busy()) return;
+      if (currentLanguage !== northLocale.langCode()) labels();
+      release();
+      pauseGame();
+      dialog.showModal();
+      showLevel(bar.value, crest.value);
+      $(touch ? "#close" : "#add").focus({ preventScroll: true });
+      dialog.scrollTop = 0;
+      status();
+    }
+    $("#open").onclick = $("#close").onclick = show;
+    dialog.addEventListener("click", (e) => {
+      if (e.target === dialog) dialog.close();
+    });
+    dialog.addEventListener("close", () => {
+      $("#open").blur();
+      window.focus();
+    });
+    window.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      const code = e.code;
+      if (dialog.open) {
+        e.stopImmediatePropagation();
+        if (code === "KeyL" && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          if (!e.repeat) fullscreen();
+          return;
+        }
+        if (code === "KeyM") {
+          e.preventDefault();
+          if (!e.repeat) toggleMaster();
+          return;
+        }
+        if (code === "Escape" || code === "KeyO") {
+          e.preventDefault();
+          if (!e.repeat) show();
+          return;
+        }
+        if (!["KeyK", "BracketLeft", "BracketRight"].includes(code)) return;
+      } else if (busy() || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+      if (!["KeyO", "KeyK", "BracketLeft", "BracketRight", "KeyI"].includes(code)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.repeat) return;
+      if (code === "KeyI") {
+        if (mode() === "run") {
+          focus = true;
+          dirty();
+        }
+        return;
+      }
+      if (code === "KeyO" || !list.length && !dialog.open) show();
+      else if (code === "KeyK") toggle();
+      else step(code === "BracketLeft" ? -1 : 1);
+    }, true);
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "KeyI") release();
+    }, true);
+    window.addEventListener("blur", release);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) audio.pause();
+    });
+    setInterval(() => {
+      if (document.hidden) return;
+      const m = mode();
+      if (m !== "run") release();
+      host.toggleAttribute("data-panel", m === "pause" || m === "done");
+      if (currentLanguage !== northLocale.langCode()) labels();
+      $("#open").hidden = busy() || (touch ? m !== "ready" : !["ready", "pause", "done"].includes(m)) || dialog.open;
+      if (pauseButton) pauseButton.disabled = !!busy();
+      draw();
+    }, 100);
+    return {
+      bind(refresh, pause, getMode, blocked, masterSwitch, screen) {
+        toggleMaster = masterSwitch;
+        fullscreen = screen;
+        dirty = refresh;
+        mode = getMode;
+        busy = blocked;
+        pauseGame = pause;
+        document.body.append(host);
+        $("#open").hidden = busy() || mode() !== "ready";
+        release();
+        bindButtons();
+      },
+      attach(canvas, texture) {
+        ctx = canvas.getContext("2d", { alpha: false });
+        lcd = texture;
+        lastText = oldFrame = "";
+        draw();
+      },
+      cabinForMovie: createCabin,
+      captureMusic() {
+        const item = items(), on = playing();
+        const elapsed = performance.now() - start, cycle = (letters.length + 3) * 340 + 1450;
+        const offset = letters.length > 14 ? Math.floor(Math.max(0, elapsed % cycle - 1450) / 340) : 0;
+        return {
+          audible: !!item && on && !muted && volume > 0 && !broken && !audio.seeking && audio.readyState >= 2,
+          file: item?.file,
+          position: audio.currentTime,
+          volume,
+          settings,
+          processed: !!engine && !unprocessed,
+          revision: seq + ":" + seekRevision,
+          display: { message: lastText, loaded: !!item, on, off: muted, level: bar.value, peak: crest.value, focus, offset }
+        };
+      },
+      playback(face) {
+        movieFace = face;
+        if (face) {
+          bar.value = face.level;
+          crest.value = face.peak;
+        } else {
+          oldFrame = "";
+          wakeLevel();
+        }
+        draw();
+      },
+      get focus() {
+        return movieFace?.focus ?? focus;
+      },
+      get playing() {
+        return playing();
+      },
+      get open() {
+        return dialog.open;
+      },
+      mix,
+      linkLevel,
+      state() {
+        return { idx, count: list.length, title: lastText, playing: playing(), time: audio.currentTime, volume, level: bar.value, peak: crest.value, graph: engine?.ac.state, preset: settings, bypass: unprocessed, muted, focus, mode: mode(), busy: busy(), error: audio.error?.message };
+      }
+    };
+  })();
+  mountDrive();
+})();
+</script></body></html>
