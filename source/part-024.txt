@@ -753,7 +753,6 @@
             closeDriveHints();
           }
           document.body.classList.add("impact");
-          showGlassDamage(car.crashSide);
         }
         if (opening && car.wakeAge >= 1.32) {
           document.body.classList.remove("impact");
@@ -1238,6 +1237,7 @@
         menu.innerHTML = `<div id="pauseMain">
   <header class="menuHead"><div id="menuHeading"></div><button id="leavePanel" class="dismiss" aria-label="\u0417\u0430\u043A\u0440\u044B\u0442\u044C" title="\u0417\u0430\u043A\u0440\u044B\u0442\u044C \xB7 Esc"><svg viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></svg></button></header>
   <div id="quality">
+   <div class="limitRow lowDeviceRow"><span><strong>Режим слабых устройств</strong><small>Отключает тени, тяжёлый свет и часть эффектов; настройки изображения не меняет</small></span><button id="lowDevice" type="button" aria-pressed="false">Выкл.</button></div>
    <div class="scaleHead"><label for="renderScale">\u041C\u0430\u0441\u0448\u0442\u0430\u0431 \u0440\u0435\u043D\u0434\u0435\u0440\u0430</label><span id="renderPx"></span><output id="renderPercent" for="renderScale"></output></div>
    <input id="renderScale" type="range" min="50" max="100" step="1" value="${desktopPercent}" aria-describedby="renderPx">
    <div class="limitRow"><span id="fpsLabel">\u041B\u0438\u043C\u0438\u0442 FPS</span><div role="group" id="fpsLimits" aria-labelledby="fpsLabel">
@@ -1246,7 +1246,6 @@
    <div class="limitRow"><span id="aaLabel">\u0421\u0433\u043B\u0430\u0436\u0438\u0432\u0430\u043D\u0438\u0435 \u0441\u0430\u043B\u043E\u043D\u0430</span><div role="group" id="cabinAA" aria-labelledby="aaLabel">
     <button value="0">\u0412\u044B\u043A\u043B.</button><button value="2">2\xD7</button><button value="4">4\xD7</button>
    </div></div>
-   <div class="limitRow lowDeviceRow"><span><strong>Режим слабых устройств</strong><small>Отключает тени, тяжёлый свет и часть эффектов; настройки изображения не меняет</small></span><button id="lowDevice" type="button" aria-pressed="false">Выкл.</button></div>
    <div class="limitRow lowDeviceRow"><span><strong>Тестовая сцена</strong><small>Серые текстуры и остановка игрового времени</small></span><button id="testMode" type="button" aria-pressed="false">Выкл.</button></div>
    <div class="limitRow lowDeviceRow"><span><strong>Свободная камера</strong><small>Полёт по карте: WASD, Q/E, мышь или сенсор</small></span><button id="freeCamera" type="button" aria-pressed="false">Выкл.</button></div>
   </div>
@@ -3355,8 +3354,8 @@ dialog.wide{width:min(948px,96vw)}
       }
     };
   })();
-  const glassDamageStyle = document.createElement("style");
-  glassDamageStyle.textContent = `
+  const lowDeviceStyle = document.createElement("style");
+  lowDeviceStyle.textContent = `
     .lowDeviceRow{align-items:center!important;gap:12px}
     .lowDeviceRow>span{display:grid;gap:3px}
     .lowDeviceRow strong{font-size:13px;font-weight:650}
@@ -3372,80 +3371,8 @@ dialog.wide{width:min(948px,96vw)}
     #freeCamPad button:nth-child(6){grid-column:3}
     canvas.diagnostic-gray{filter:grayscale(1) contrast(.92)!important}
     body.free-camera-active #stage{touch-action:none}
-    #glassDamage{position:fixed;inset:0;z-index:99999;pointer-events:none;opacity:0;visibility:hidden;mix-blend-mode:screen}
-    #glassDamage.visible{visibility:visible;animation:glassDamageFlash 2.35s ease-out forwards}
-    #glassDamage svg{display:block;width:100%;height:100%}
-    #glassDamage path{fill:none;stroke:#e5f0f8;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;opacity:.82}
-    #glassDamage .fine{stroke:#b8c9d8;stroke-width:.7;opacity:.68}
-    #glassDamage .bright{stroke:#fff;stroke-width:2;opacity:.48}
-    #glassDamage .chip{fill:none;stroke:#fff;stroke-width:1;opacity:.72}
-    @keyframes glassDamageFlash{0%{opacity:0}7%{opacity:1}18%{opacity:.92}100%{opacity:.72}}
-    @media(prefers-reduced-motion:reduce){#glassDamage.visible{animation:none;opacity:.75}}
   `;
-  document.head.append(glassDamageStyle);
-  function showGlassDamage(side = 0){
-    let layer = document.getElementById("glassDamage");
-    if (!layer) {
-      layer = document.createElement("div");
-      layer.id = "glassDamage";
-      layer.innerHTML = `<svg viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-          <clipPath id="windshieldClip"><path d="M105 34 Q500 -12 895 34 L970 278 Q500 318 30 278Z"/></clipPath>
-          <clipPath id="leftWindowClip"><path d="M0 112 L94 92 L154 342 L0 410Z"/></clipPath>
-          <clipPath id="rightWindowClip"><path d="M1000 112 L906 92 L846 342 L1000 410Z"/></clipPath>
-        </defs>
-        <g id="frontGlassCracks" clip-path="url(#windshieldClip)"></g>
-        <g id="leftGlassCracks" clip-path="url(#leftWindowClip)"></g>
-        <g id="rightGlassCracks" clip-path="url(#rightWindowClip)"></g>
-      </svg>`;
-      document.body.append(layer);
-    }
-    const svgNS = "http://www.w3.org/2000/svg";
-    const rand = () => Math.random();
-    const makeBranch = (x, y, angle, length, depth, width) => {
-      const steps = 5 + Math.floor(rand() * 4);
-      let d = `M${x.toFixed(1)} ${y.toFixed(1)}`;
-      let px = x, py = y, a = angle;
-      const branches = [];
-      for (let i = 0; i < steps; i++) {
-        a += (rand() - .5) * .48;
-        const span = length / steps * (.72 + rand() * .55);
-        px += Math.cos(a) * span;
-        py += Math.sin(a) * span;
-        d += ` L${px.toFixed(1)} ${py.toFixed(1)}`;
-        if (depth > 0 && i > 0 && i < steps - 1 && rand() < .34) {
-          branches.push(makeBranch(px, py, a + (rand() < .5 ? -1 : 1) * (.48 + rand() * .85), length * (.30 + rand() * .22), depth - 1, width * .66));
-        }
-      }
-      return { d, width, branches };
-    };
-    const addPath = (group, item, fine = false) => {
-      const path = document.createElementNS(svgNS, "path");
-      path.setAttribute("d", item.d);
-      path.setAttribute("class", fine ? "fine" : "bright");
-      path.setAttribute("stroke-width", String(item.width));
-      group.append(path);
-      for (const child of item.branches) addPath(group, child, true);
-    };
-    const addImpact = (groupId, x, y, size) => {
-      const group = layer.querySelector("#" + groupId);
-      if (!group) return;
-      const rays = 9 + Math.floor(rand() * 5);
-      for (let i = 0; i < rays; i++) {
-        const angle = Math.PI * 2 * i / rays + (rand() - .5) * .35;
-        addPath(group, makeBranch(x, y, angle, size * (.58 + rand() * .62), 2, 1.15 + rand() * .55));
-      }
-      const ring = document.createElementNS(svgNS, "circle");
-      ring.setAttribute("cx", x); ring.setAttribute("cy", y);
-      ring.setAttribute("r", String(3 + rand() * 5));
-      ring.setAttribute("class", "chip");
-      group.append(ring);
-    };
-    addImpact("frontGlassCracks", 500 + (rand() - .5) * 170, 150 + (rand() - .5) * 70, 145);
-    if (side < -.12) addImpact("leftGlassCracks", 75, 235 + rand() * 70, 105);
-    else if (side > .12) addImpact("rightGlassCracks", 925, 235 + rand() * 70, 105);
-    layer.classList.add("visible");
-  }
+  document.head.append(lowDeviceStyle);
   mountDrive();
 })();
 </script></body></html>
