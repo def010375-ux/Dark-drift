@@ -2,8 +2,8 @@ import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/+esm';
 import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js/+esm';
 
 export async function start(){
-  const res=await fetch('./maps/nyc.glb.gz');
-  if(!res.ok)throw new Error('нет файла maps/nyc.glb.gz');
+  const res=await fetch('./maps/nyc.bin');
+  if(!res.ok)throw new Error('нет файла maps/nyc.bin');
   let data=await res.arrayBuffer();
   const head=new Uint8Array(data,0,2);
   if(head[0]===31&&head[1]===139)data=await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
