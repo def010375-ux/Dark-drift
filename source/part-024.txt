@@ -1151,7 +1151,7 @@
         signature.className = "signature";
         const handle = document.createElement("bdi");
         handle.dir = "ltr";
-        handle.textContent = "@" + get("authorProfile").querySelector("span").textContent;
+        handle.textContent = get("authorProfile").querySelector("span").textContent;
         if (introVariant === 0) {
           const [before, after] = tr("\u041E\u0442\u043C\u0435\u0447\u0430\u0439\u0442\u0435 {0}").split("{0}");
           signature.append(before, handle, after);
