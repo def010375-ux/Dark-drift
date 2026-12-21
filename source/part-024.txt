@@ -1344,6 +1344,7 @@
           desktopSize(true);
         };
         let lowDeviceRestore = null;
+        const lowDeviceState = window.__darkDriftLowDevice || (window.__darkDriftLowDevice = { active: false });
         const lowDeviceButton = get("lowDevice");
         const setLowDevice = (enabled) => {
           if (enabled && !lowDeviceRestore) {
@@ -1354,6 +1355,7 @@
               unshadowedMist: lightUniforms.unshadowedMist.value
             };
           }
+          lowDeviceState.active = enabled;
           if (enabled) {
             document.body.classList.add("low-device");
             renderer.shadowMap.enabled = false;
